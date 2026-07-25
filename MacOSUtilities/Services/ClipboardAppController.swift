@@ -17,8 +17,10 @@ final class ClipboardAppController: ObservableObject {
         store: ClipboardHistoryStore,
         longTermStore: LongTermClipboardStore,
         loginItemService: LoginItemService,
+        keepAwakeService: KeepAwakeService,
         maxHistoryLength: Binding<Int>,
-        hotKeyPresetRawValue: Binding<String>
+        hotKeyPresetRawValue: Binding<String>,
+        keepAwakeEnabled: Binding<Bool>
     ) {
         self.store = store
         self.longTermStore = longTermStore
@@ -29,8 +31,10 @@ final class ClipboardAppController: ObservableObject {
             store: store,
             longTermStore: longTermStore,
             loginItemService: loginItemService,
+            keepAwakeService: keepAwakeService,
             maxHistoryLength: maxHistoryLength,
-            hotKeyPresetRawValue: hotKeyPresetRawValue
+            hotKeyPresetRawValue: hotKeyPresetRawValue,
+            keepAwakeEnabled: keepAwakeEnabled
         ) { [weak self] entry in
             self?.restore(entry)
         } restoreLongTerm: { [weak self] entry in

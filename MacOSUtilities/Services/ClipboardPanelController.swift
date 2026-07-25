@@ -24,8 +24,10 @@ final class ClipboardPanelController: NSObject {
     private weak var store: ClipboardHistoryStore?
     private weak var longTermStore: LongTermClipboardStore?
     private weak var loginItemService: LoginItemService?
+    private weak var keepAwakeService: KeepAwakeService?
     private var maxHistoryLength: Binding<Int>?
     private var hotKeyPresetRawValue: Binding<String>?
+    private var keepAwakeEnabled: Binding<Bool>?
     private var restore: ((ClipboardHistoryEntry) -> Void)?
     private var restoreLongTerm: ((LongTermClipboardEntry) -> Void)?
 
@@ -40,16 +42,20 @@ final class ClipboardPanelController: NSObject {
         store: ClipboardHistoryStore,
         longTermStore: LongTermClipboardStore,
         loginItemService: LoginItemService,
+        keepAwakeService: KeepAwakeService,
         maxHistoryLength: Binding<Int>,
         hotKeyPresetRawValue: Binding<String>,
+        keepAwakeEnabled: Binding<Bool>,
         restore: @escaping (ClipboardHistoryEntry) -> Void,
         restoreLongTerm: @escaping (LongTermClipboardEntry) -> Void
     ) {
         self.store = store
         self.longTermStore = longTermStore
         self.loginItemService = loginItemService
+        self.keepAwakeService = keepAwakeService
         self.maxHistoryLength = maxHistoryLength
         self.hotKeyPresetRawValue = hotKeyPresetRawValue
+        self.keepAwakeEnabled = keepAwakeEnabled
         self.restore = restore
         self.restoreLongTerm = restoreLongTerm
     }
@@ -83,8 +89,10 @@ final class ClipboardPanelController: NSObject {
         guard let store,
               let longTermStore,
               let loginItemService,
+              let keepAwakeService,
               let maxHistoryLength,
-              let hotKeyPresetRawValue else {
+              let hotKeyPresetRawValue,
+              let keepAwakeEnabled else {
             return
         }
 
@@ -100,8 +108,10 @@ final class ClipboardPanelController: NSObject {
             longTermStore: longTermStore,
             panelState: panelState,
             loginItemService: loginItemService,
+            keepAwakeService: keepAwakeService,
             maxHistoryLength: maxHistoryLength,
             hotKeyPresetRawValue: hotKeyPresetRawValue,
+            keepAwakeEnabled: keepAwakeEnabled,
             dismiss: { [weak self] in
                 self?.hidePanel()
             },

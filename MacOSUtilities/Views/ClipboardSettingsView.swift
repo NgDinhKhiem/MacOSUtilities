@@ -2,8 +2,10 @@ import SwiftUI
 
 struct ClipboardSettingsView: View {
     @ObservedObject var loginItemService: LoginItemService
+    @ObservedObject var keepAwakeService: KeepAwakeService
     @Binding var maxHistoryLength: Int
     @Binding var hotKeyPresetRawValue: String
+    @Binding var keepAwakeEnabled: Bool
 
     let clearAll: () -> Void
     let isCompact: Bool
@@ -42,6 +44,19 @@ struct ClipboardSettingsView: View {
                     Label("Open at Login", systemImage: "power")
                 }
                 .toggleStyle(.switch)
+
+                Toggle(isOn: $keepAwakeEnabled) {
+                    Label("Keep Mac Awake", systemImage: "cup.and.saucer.fill")
+                }
+                .toggleStyle(.switch)
+                .disabled(keepAwakeService.isLowPowerModeEnabled)
+
+                if keepAwakeService.isLowPowerModeEnabled {
+                    Text("Unavailable while Low Power Mode is on")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
             }
             .padding(10)
             .glassSurface(cornerRadius: 10, material: .ultraThinMaterial)
