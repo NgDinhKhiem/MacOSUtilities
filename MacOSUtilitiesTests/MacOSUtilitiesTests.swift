@@ -1,6 +1,7 @@
 import Testing
 import AppKit
 import Carbon.HIToolbox
+import IOKit.pwr_mgt
 @testable import MacOSUtilities
 
 struct MacOSUtilitiesTests {
@@ -398,6 +399,65 @@ struct MacOSUtilitiesTests {
         #expect(preset.carbonModifiers == UInt32(cmdKey) | UInt32(shiftKey))
     }
 
+    @MainActor
+    @Test func keepAwakeDoesNotStartInLowPowerMode() {
+        let assertions = MockKeepAwakeAssertionManager()
+        let powerMode = MockPowerModeProvider(isLowPowerModeEnabled: true)
+        let service = KeepAwakeService(
+            assertionManager: assertions,
+            powerModeProvider: powerMode,
+            observesPowerStateChanges: false
+        )
+
+        #expect(!service.start())
+        #expect(!service.isActive)
+        #expect(assertions.createdTypes.isEmpty)
+    }
+
+    @MainActor
+    @Test func keepAwakeReleasesBothAssertionsWhenStopped() {
+        let assertions = MockKeepAwakeAssertionManager()
+        let powerMode = MockPowerModeProvider(isLowPowerModeEnabled: false)
+        let service = KeepAwakeService(
+            assertionManager: assertions,
+            powerModeProvider: powerMode,
+            observesPowerStateChanges: false
+        )
+
+        #expect(service.start())
+        #expect(service.isActive)
+        #expect(assertions.createdTypes.count == 2)
+
+        service.stop()
+
+        #expect(!service.isActive)
+        #expect(assertions.releasedIdentifiers.count == 2)
+    }
+
+    @MainActor
+    @Test func keepAwakeStopsWhenLowPowerModeTurnsOn() {
+        let assertions = MockKeepAwakeAssertionManager()
+        let powerMode = MockPowerModeProvider(isLowPowerModeEnabled: false)
+        let service = KeepAwakeService(
+            assertionManager: assertions,
+            powerModeProvider: powerMode,
+            observesPowerStateChanges: false
+        )
+        var didDisable = false
+        service.onLowPowerModeEnabled = {
+            didDisable = true
+        }
+
+        #expect(service.start())
+        powerMode.isLowPowerModeEnabled = true
+        service.handlePowerStateChange()
+
+        #expect(service.isLowPowerModeEnabled)
+        #expect(!service.isActive)
+        #expect(didDisable)
+        #expect(assertions.releasedIdentifiers.count == 2)
+    }
+
     private func makeEntry(text: String, capturedAt: Date = Date()) -> ClipboardHistoryEntry {
         ClipboardHistoryEntry(capturedAt: capturedAt, items: [
             ClipboardStoredItem(representations: [
@@ -421,5 +481,31 @@ private final class MockPasteboardWriter: PasteboardWriting {
     func writeStoredItems(_ items: [ClipboardStoredItem]) -> Bool {
         self.items = items
         return true
+    }
+}
+
+private final class MockKeepAwakeAssertionManager: KeepAwakeAssertionManaging {
+    private(set) var createdTypes: [CFString] = []
+    private(set) var releasedIdentifiers: [IOPMAssertionID] = []
+    private var nextIdentifier: IOPMAssertionID = 1
+
+    func createAssertion(type: CFString, name: CFString, identifier: inout IOPMAssertionID) -> IOReturn {
+        createdTypes.append(type)
+        identifier = nextIdentifier
+        nextIdentifier += 1
+        return kIOReturnSuccess
+    }
+
+    func releaseAssertion(_ identifier: IOPMAssertionID) -> IOReturn {
+        releasedIdentifiers.append(identifier)
+        return kIOReturnSuccess
+    }
+}
+
+private final class MockPowerModeProvider: PowerModeProviding {
+    var isLowPowerModeEnabled: Bool
+
+    init(isLowPowerModeEnabled: Bool) {
+        self.isLowPowerModeEnabled = isLowPowerModeEnabled
     }
 }

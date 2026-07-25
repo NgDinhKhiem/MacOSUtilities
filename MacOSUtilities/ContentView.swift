@@ -7,8 +7,10 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var store: ClipboardHistoryStore
     @ObservedObject var loginItemService: LoginItemService
+    @ObservedObject var keepAwakeService: KeepAwakeService
     @Binding var maxHistoryLength: Int
     @Binding var hotKeyPresetRawValue: String
+    @Binding var keepAwakeEnabled: Bool
 
     let showPanel: () -> Void
     let showScreenshotOverlay: () -> Void
@@ -65,8 +67,10 @@ struct ContentView: View {
         .sheet(isPresented: $isShowingSettings) {
             ClipboardSettingsView(
                 loginItemService: loginItemService,
+                keepAwakeService: keepAwakeService,
                 maxHistoryLength: $maxHistoryLength,
                 hotKeyPresetRawValue: $hotKeyPresetRawValue,
+                keepAwakeEnabled: $keepAwakeEnabled,
                 clearAll: store.clear,
                 isCompact: false
             )
@@ -85,8 +89,10 @@ struct ContentView: View {
     ContentView(
         store: ClipboardHistoryStore.previewStore,
         loginItemService: LoginItemService(),
+        keepAwakeService: KeepAwakeService(),
         maxHistoryLength: .constant(30),
         hotKeyPresetRawValue: .constant(HotKeyPreset.commandShiftV.rawValue),
+        keepAwakeEnabled: .constant(false),
         showPanel: {},
         showScreenshotOverlay: {}
     )

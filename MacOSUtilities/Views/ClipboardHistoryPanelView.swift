@@ -44,8 +44,10 @@ struct ClipboardHistoryPanelView: View {
     @ObservedObject var longTermStore: LongTermClipboardStore
     @ObservedObject var panelState: ClipboardPanelState
     @ObservedObject var loginItemService: LoginItemService
+    @ObservedObject var keepAwakeService: KeepAwakeService
     @Binding var maxHistoryLength: Int
     @Binding var hotKeyPresetRawValue: String
+    @Binding var keepAwakeEnabled: Bool
 
     let dismiss: () -> Void
     let restore: (ClipboardHistoryEntry) -> Void
@@ -67,8 +69,10 @@ struct ClipboardHistoryPanelView: View {
                 if isShowingSettings {
                     ClipboardSettingsView(
                         loginItemService: loginItemService,
+                        keepAwakeService: keepAwakeService,
                         maxHistoryLength: $maxHistoryLength,
                         hotKeyPresetRawValue: $hotKeyPresetRawValue,
+                        keepAwakeEnabled: $keepAwakeEnabled,
                         clearAll: store.clear,
                         isCompact: true
                     )

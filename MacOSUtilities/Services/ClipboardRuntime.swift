@@ -9,9 +9,11 @@ final class ClipboardRuntime: ObservableObject {
     let appController: ClipboardAppController
     let screenshotController: ScreenshotCaptureController
     let loginItemService: LoginItemService
+    let keepAwakeService: KeepAwakeService
 
     @Published private(set) var maxHistoryLength: Int
     @Published private(set) var hotKeyPresetRawValue: String
+    @Published private(set) var keepAwakeEnabled: Bool
 
     private var isStarted = false
     private let captureHotKeyService = GlobalHotKeyService(signature: "MCUC", logName: "capture")
@@ -23,6 +25,7 @@ final class ClipboardRuntime: ObservableObject {
         self.appController = ClipboardAppController()
         self.screenshotController = ScreenshotCaptureController()
         self.loginItemService = LoginItemService()
+        self.keepAwakeService = KeepAwakeService()
 
         let savedMaxLength = UserDefaults.standard.object(forKey: AppPreferenceKeys.maxHistoryLength) as? Int
         self.maxHistoryLength = ClipboardHistoryStore.clampedMaxHistoryLength(
@@ -34,6 +37,11 @@ final class ClipboardRuntime: ObservableObject {
             self.hotKeyPresetRawValue = savedHotKey
         } else {
             self.hotKeyPresetRawValue = HotKeyPreset.commandShiftV.rawValue
+        }
+
+        self.keepAwakeEnabled = UserDefaults.standard.bool(forKey: AppPreferenceKeys.keepAwakeEnabled)
+        self.keepAwakeService.onLowPowerModeEnabled = { [weak self] in
+            self?.setKeepAwakeEnabled(false)
         }
 
         Task { @MainActor in
@@ -69,6 +77,14 @@ final class ClipboardRuntime: ObservableObject {
         }
     }
 
+    var keepAwakeBinding: Binding<Bool> {
+        Binding {
+            self.keepAwakeEnabled
+        } set: { isEnabled in
+            self.setKeepAwakeEnabled(isEnabled)
+        }
+    }
+
     func start() {
         guard !isStarted else {
             return
@@ -77,12 +93,15 @@ final class ClipboardRuntime: ObservableObject {
         isStarted = true
         store.updateMaxHistoryLength(maxHistoryLength)
         loginItemService.refresh()
+        setKeepAwakeEnabled(keepAwakeEnabled)
         appController.configure(
             store: store,
             longTermStore: longTermStore,
             loginItemService: loginItemService,
+            keepAwakeService: keepAwakeService,
             maxHistoryLength: maxHistoryLengthBinding,
-            hotKeyPresetRawValue: hotKeyPresetBinding
+            hotKeyPresetRawValue: hotKeyPresetBinding,
+            keepAwakeEnabled: keepAwakeBinding
         )
         registerCaptureHotKey()
     }
@@ -121,6 +140,16 @@ final class ClipboardRuntime: ObservableObject {
         hotKeyPresetRawValue = preset.rawValue
         UserDefaults.standard.set(preset.rawValue, forKey: AppPreferenceKeys.hotKeyPreset)
         appController.updateHotKey(rawValue: preset.rawValue)
+    }
+
+    func setKeepAwakeEnabled(_ enabled: Bool) {
+        let isEnabled = enabled && keepAwakeService.start()
+        if !isEnabled {
+            keepAwakeService.stop()
+        }
+
+        keepAwakeEnabled = isEnabled
+        UserDefaults.standard.set(isEnabled, forKey: AppPreferenceKeys.keepAwakeEnabled)
     }
 
     private func registerCaptureHotKey() {
