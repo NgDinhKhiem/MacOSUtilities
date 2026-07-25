@@ -137,9 +137,7 @@ final class ClipboardPanelController: NSObject {
         let startFrame = offscreenFrame(for: finalFrame, on: screen)
 
         panel.setFrame(startFrame, display: false)
-        NSApp.activate(ignoringOtherApps: true)
-        panel.orderFrontRegardless()
-        panel.makeKey()
+        activate(panel)
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = ClipboardSidePanelMetrics.showAnimationDuration
@@ -165,9 +163,26 @@ final class ClipboardPanelController: NSObject {
         panel.isOpaque = false
         panel.isReleasedWhenClosed = false
         panel.level = .floating
+        panel.becomesKeyOnlyIfNeeded = false
         panel.worksWhenModal = true
         self.panel = panel
         return panel
+    }
+
+    private func activate(_ panel: ClipboardHistorySidePanelWindow) {
+        NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+
+        // Accessory apps can finish activation after the hotkey callback returns.
+        DispatchQueue.main.async { [weak panel] in
+            guard let panel, panel.isVisible else {
+                return
+            }
+
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func activeScreen() -> NSScreen {

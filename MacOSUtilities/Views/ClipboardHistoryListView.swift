@@ -7,14 +7,16 @@ enum ClipboardHistoryActivationMode {
 }
 
 private enum ClipboardRowMetrics {
-    static let rowHeight: CGFloat = 46
-    static let listSpacing: CGFloat = 4
-    static let panelRowHorizontalPadding: CGFloat = 10
-    static let panelRowVerticalPadding: CGFloat = 4
-    static let rowBackgroundHorizontalInset: CGFloat = 4
-    static let rowBackgroundVerticalInset: CGFloat = 1
-    static let previewIconSize: CGFloat = 30
-    static let swipeActionIconSize: CGFloat = 28
+    static let rowHeight: CGFloat = 52
+    static let listSpacing: CGFloat = 0
+    static let listHorizontalPadding: CGFloat = 4
+    static let listVerticalPadding: CGFloat = 0
+    static let panelRowHorizontalPadding: CGFloat = 8
+    static let panelRowVerticalPadding: CGFloat = 6
+    static let rowBackgroundHorizontalInset: CGFloat = 0
+    static let rowBackgroundVerticalInset: CGFloat = 0
+    static let previewIconSize: CGFloat = 36
+    static let swipeActionIconSize: CGFloat = 30
     static let deleteThreshold: CGFloat = 150
     static let maximumHorizontalDrag: CGFloat = 190
 }
@@ -224,8 +226,8 @@ struct ClipboardHistoryListView: View {
                                 .zIndex(dragState?.id == entry.id ? 1 : 0)
                             }
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, ClipboardRowMetrics.listHorizontalPadding)
+                        .padding(.vertical, ClipboardRowMetrics.listVerticalPadding)
                     }
                 }
             }
@@ -402,6 +404,11 @@ private struct ClipboardHistoryRow: View {
         }
         .padding(.horizontal, isPanel ? ClipboardRowMetrics.panelRowHorizontalPadding : 0)
         .padding(.vertical, isPanel ? ClipboardRowMetrics.panelRowVerticalPadding : 3)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: isPanel ? ClipboardRowMetrics.rowHeight : 44,
+            alignment: .leading
+        )
         .background {
             if isSelected && isPanel {
                 RoundedRectangle(cornerRadius: 6)
@@ -594,8 +601,8 @@ struct LongTermClipboardListView: View {
                             .zIndex(dragState?.id == entry.id ? 1 : 0)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, ClipboardRowMetrics.listHorizontalPadding)
+                    .padding(.vertical, ClipboardRowMetrics.listVerticalPadding)
                 }
             }
         }
