@@ -56,7 +56,7 @@ struct ClipboardSettingsView: View {
                 .disabled(keepAwakeService.isLowPowerModeEnabled)
 
                 Toggle(isOn: $holdToPasteEnabled) {
-                    Label("Paste Picker: Command-Shift-V", systemImage: "command")
+                    Label("Hold Command-Shift-V to Paste", systemImage: "command")
                 }
                 .toggleStyle(.switch)
 
@@ -119,7 +119,7 @@ struct ClipboardSettingsView: View {
             loginItemService.refresh()
             lidSleepOverrideService.refreshCurrentSetting()
             if HotKeyPreset(rawValue: hotKeyPresetRawValue) == nil {
-                hotKeyPresetRawValue = HotKeyPreset.commandShiftV.rawValue
+                hotKeyPresetRawValue = HotKeyPreset.commandShiftC.rawValue
             }
         }
     }
