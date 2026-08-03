@@ -45,9 +45,13 @@ struct ClipboardHistoryPanelView: View {
     @ObservedObject var panelState: ClipboardPanelState
     @ObservedObject var loginItemService: LoginItemService
     @ObservedObject var keepAwakeService: KeepAwakeService
+    @ObservedObject var lidSleepOverrideService: LidSleepOverrideService
+    @ObservedObject var holdToPasteService: HoldToPasteService
     @Binding var maxHistoryLength: Int
     @Binding var hotKeyPresetRawValue: String
     @Binding var keepAwakeEnabled: Bool
+    @Binding var holdToPasteEnabled: Bool
+    @Binding var repeatPasteWhileHolding: Bool
 
     let dismiss: () -> Void
     let restore: (ClipboardHistoryEntry) -> Void
@@ -70,9 +74,13 @@ struct ClipboardHistoryPanelView: View {
                     ClipboardSettingsView(
                         loginItemService: loginItemService,
                         keepAwakeService: keepAwakeService,
+                        lidSleepOverrideService: lidSleepOverrideService,
+                        holdToPasteService: holdToPasteService,
                         maxHistoryLength: $maxHistoryLength,
                         hotKeyPresetRawValue: $hotKeyPresetRawValue,
                         keepAwakeEnabled: $keepAwakeEnabled,
+                        holdToPasteEnabled: $holdToPasteEnabled,
+                        repeatPasteWhileHolding: $repeatPasteWhileHolding,
                         clearAll: store.clear,
                         isCompact: true
                     )

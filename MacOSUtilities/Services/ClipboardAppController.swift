@@ -5,10 +5,12 @@ final class ClipboardAppController: ObservableObject {
     private let monitor = PasteboardMonitor()
     private let hotKeyService = GlobalHotKeyService(signature: "MCUH", logName: "clipboard history")
     private let panelController = ClipboardPanelController()
+    private let pastePickerController = ClipboardPastePickerController()
 
     private weak var store: ClipboardHistoryStore?
     private weak var longTermStore: LongTermClipboardStore?
     private weak var loginItemService: LoginItemService?
+    private weak var holdToPasteService: HoldToPasteService?
     private var isConfigured = false
     private var registeredHotKeyRawValue: String?
     private var didReportHotKeyFailure = false
@@ -18,13 +20,18 @@ final class ClipboardAppController: ObservableObject {
         longTermStore: LongTermClipboardStore,
         loginItemService: LoginItemService,
         keepAwakeService: KeepAwakeService,
+        lidSleepOverrideService: LidSleepOverrideService,
+        holdToPasteService: HoldToPasteService,
         maxHistoryLength: Binding<Int>,
         hotKeyPresetRawValue: Binding<String>,
-        keepAwakeEnabled: Binding<Bool>
+        keepAwakeEnabled: Binding<Bool>,
+        holdToPasteEnabled: Binding<Bool>,
+        repeatPasteWhileHolding: Binding<Bool>
     ) {
         self.store = store
         self.longTermStore = longTermStore
         self.loginItemService = loginItemService
+        self.holdToPasteService = holdToPasteService
 
         store.updateMaxHistoryLength(maxHistoryLength.wrappedValue)
         panelController.configure(
@@ -32,14 +39,36 @@ final class ClipboardAppController: ObservableObject {
             longTermStore: longTermStore,
             loginItemService: loginItemService,
             keepAwakeService: keepAwakeService,
+            lidSleepOverrideService: lidSleepOverrideService,
+            holdToPasteService: holdToPasteService,
             maxHistoryLength: maxHistoryLength,
             hotKeyPresetRawValue: hotKeyPresetRawValue,
-            keepAwakeEnabled: keepAwakeEnabled
+            keepAwakeEnabled: keepAwakeEnabled,
+            holdToPasteEnabled: holdToPasteEnabled,
+            repeatPasteWhileHolding: repeatPasteWhileHolding
         ) { [weak self] entry in
             self?.restore(entry)
         } restoreLongTerm: { [weak self] entry in
             self?.restoreLongTerm(entry)
         }
+        pastePickerController.configure(store: store, longTermStore: longTermStore)
+        holdToPasteService.configure(
+            presentPicker: { [weak self] in
+                self?.pastePickerController.show()
+            },
+            dismissPicker: { [weak self] in
+                self?.pastePickerController.hide()
+            },
+            moveSelection: { [weak self] direction in
+                self?.pastePickerController.moveSelection(by: direction)
+            },
+            moveTab: { [weak self] direction in
+                self?.pastePickerController.moveTab(by: direction)
+            },
+            selectedItems: { [weak self] in
+                self?.pastePickerController.selectedItems
+            }
+        )
 
         if !isConfigured {
             monitor.start(store: store)
@@ -70,6 +99,20 @@ final class ClipboardAppController: ObservableObject {
 
     func showPanel() {
         panelController.togglePanel()
+    }
+
+    @discardableResult
+    func setHoldToPasteEnabled(_ enabled: Bool) -> Bool {
+        guard let holdToPasteService else {
+            return false
+        }
+
+        if enabled {
+            return holdToPasteService.start()
+        }
+
+        holdToPasteService.stop()
+        return false
     }
 
     private func restore(_ entry: ClipboardHistoryEntry) {
