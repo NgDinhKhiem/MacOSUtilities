@@ -10,10 +10,14 @@ final class ClipboardRuntime: ObservableObject {
     let screenshotController: ScreenshotCaptureController
     let loginItemService: LoginItemService
     let keepAwakeService: KeepAwakeService
+    let lidSleepOverrideService: LidSleepOverrideService
+    let holdToPasteService: HoldToPasteService
 
     @Published private(set) var maxHistoryLength: Int
     @Published private(set) var hotKeyPresetRawValue: String
     @Published private(set) var keepAwakeEnabled: Bool
+    @Published private(set) var holdToPasteEnabled: Bool
+    @Published private(set) var repeatPasteWhileHolding: Bool
 
     private var isStarted = false
     private let captureHotKeyService = GlobalHotKeyService(signature: "MCUC", logName: "capture")
@@ -26,6 +30,8 @@ final class ClipboardRuntime: ObservableObject {
         self.screenshotController = ScreenshotCaptureController()
         self.loginItemService = LoginItemService()
         self.keepAwakeService = KeepAwakeService()
+        self.lidSleepOverrideService = LidSleepOverrideService()
+        self.holdToPasteService = HoldToPasteService()
 
         let savedMaxLength = UserDefaults.standard.object(forKey: AppPreferenceKeys.maxHistoryLength) as? Int
         self.maxHistoryLength = ClipboardHistoryStore.clampedMaxHistoryLength(
@@ -40,6 +46,8 @@ final class ClipboardRuntime: ObservableObject {
         }
 
         self.keepAwakeEnabled = UserDefaults.standard.bool(forKey: AppPreferenceKeys.keepAwakeEnabled)
+        self.holdToPasteEnabled = UserDefaults.standard.bool(forKey: AppPreferenceKeys.holdToPasteEnabled)
+        self.repeatPasteWhileHolding = UserDefaults.standard.bool(forKey: AppPreferenceKeys.repeatPasteWhileHolding)
         self.keepAwakeService.onLowPowerModeEnabled = { [weak self] in
             self?.setKeepAwakeEnabled(false)
         }
@@ -85,6 +93,22 @@ final class ClipboardRuntime: ObservableObject {
         }
     }
 
+    var holdToPasteBinding: Binding<Bool> {
+        Binding {
+            self.holdToPasteEnabled
+        } set: { isEnabled in
+            self.setHoldToPasteEnabled(isEnabled)
+        }
+    }
+
+    var repeatPasteWhileHoldingBinding: Binding<Bool> {
+        Binding {
+            self.repeatPasteWhileHolding
+        } set: { isEnabled in
+            self.setRepeatPasteWhileHolding(isEnabled)
+        }
+    }
+
     func start() {
         guard !isStarted else {
             return
@@ -93,16 +117,22 @@ final class ClipboardRuntime: ObservableObject {
         isStarted = true
         store.updateMaxHistoryLength(maxHistoryLength)
         loginItemService.refresh()
-        setKeepAwakeEnabled(keepAwakeEnabled)
+        setKeepAwakeEnabled(keepAwakeEnabled, enablesClosedLidMode: false)
         appController.configure(
             store: store,
             longTermStore: longTermStore,
             loginItemService: loginItemService,
             keepAwakeService: keepAwakeService,
+            lidSleepOverrideService: lidSleepOverrideService,
+            holdToPasteService: holdToPasteService,
             maxHistoryLength: maxHistoryLengthBinding,
             hotKeyPresetRawValue: hotKeyPresetBinding,
-            keepAwakeEnabled: keepAwakeBinding
+            keepAwakeEnabled: keepAwakeBinding,
+            holdToPasteEnabled: holdToPasteBinding,
+            repeatPasteWhileHolding: repeatPasteWhileHoldingBinding
         )
+        setRepeatPasteWhileHolding(repeatPasteWhileHolding)
+        setHoldToPasteEnabled(holdToPasteEnabled)
         registerCaptureHotKey()
     }
 
@@ -142,14 +172,29 @@ final class ClipboardRuntime: ObservableObject {
         appController.updateHotKey(rawValue: preset.rawValue)
     }
 
-    func setKeepAwakeEnabled(_ enabled: Bool) {
+    func setKeepAwakeEnabled(_ enabled: Bool, enablesClosedLidMode: Bool = true) {
         let isEnabled = enabled && keepAwakeService.start()
         if !isEnabled {
             keepAwakeService.stop()
+            lidSleepOverrideService.disable()
+        } else if enablesClosedLidMode {
+            lidSleepOverrideService.enable()
         }
 
         keepAwakeEnabled = isEnabled
         UserDefaults.standard.set(isEnabled, forKey: AppPreferenceKeys.keepAwakeEnabled)
+    }
+
+    func setHoldToPasteEnabled(_ enabled: Bool) {
+        let isEnabled = appController.setHoldToPasteEnabled(enabled)
+        holdToPasteEnabled = isEnabled
+        UserDefaults.standard.set(isEnabled, forKey: AppPreferenceKeys.holdToPasteEnabled)
+    }
+
+    func setRepeatPasteWhileHolding(_ enabled: Bool) {
+        repeatPasteWhileHolding = enabled
+        holdToPasteService.setRepeatsWhileHeld(enabled)
+        UserDefaults.standard.set(enabled, forKey: AppPreferenceKeys.repeatPasteWhileHolding)
     }
 
     private func registerCaptureHotKey() {

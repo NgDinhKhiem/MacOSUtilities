@@ -25,9 +25,13 @@ final class ClipboardPanelController: NSObject {
     private weak var longTermStore: LongTermClipboardStore?
     private weak var loginItemService: LoginItemService?
     private weak var keepAwakeService: KeepAwakeService?
+    private weak var lidSleepOverrideService: LidSleepOverrideService?
+    private weak var holdToPasteService: HoldToPasteService?
     private var maxHistoryLength: Binding<Int>?
     private var hotKeyPresetRawValue: Binding<String>?
     private var keepAwakeEnabled: Binding<Bool>?
+    private var holdToPasteEnabled: Binding<Bool>?
+    private var repeatPasteWhileHolding: Binding<Bool>?
     private var restore: ((ClipboardHistoryEntry) -> Void)?
     private var restoreLongTerm: ((LongTermClipboardEntry) -> Void)?
 
@@ -43,9 +47,13 @@ final class ClipboardPanelController: NSObject {
         longTermStore: LongTermClipboardStore,
         loginItemService: LoginItemService,
         keepAwakeService: KeepAwakeService,
+        lidSleepOverrideService: LidSleepOverrideService,
+        holdToPasteService: HoldToPasteService,
         maxHistoryLength: Binding<Int>,
         hotKeyPresetRawValue: Binding<String>,
         keepAwakeEnabled: Binding<Bool>,
+        holdToPasteEnabled: Binding<Bool>,
+        repeatPasteWhileHolding: Binding<Bool>,
         restore: @escaping (ClipboardHistoryEntry) -> Void,
         restoreLongTerm: @escaping (LongTermClipboardEntry) -> Void
     ) {
@@ -53,9 +61,13 @@ final class ClipboardPanelController: NSObject {
         self.longTermStore = longTermStore
         self.loginItemService = loginItemService
         self.keepAwakeService = keepAwakeService
+        self.lidSleepOverrideService = lidSleepOverrideService
+        self.holdToPasteService = holdToPasteService
         self.maxHistoryLength = maxHistoryLength
         self.hotKeyPresetRawValue = hotKeyPresetRawValue
         self.keepAwakeEnabled = keepAwakeEnabled
+        self.holdToPasteEnabled = holdToPasteEnabled
+        self.repeatPasteWhileHolding = repeatPasteWhileHolding
         self.restore = restore
         self.restoreLongTerm = restoreLongTerm
     }
@@ -90,9 +102,13 @@ final class ClipboardPanelController: NSObject {
               let longTermStore,
               let loginItemService,
               let keepAwakeService,
+              let lidSleepOverrideService,
+              let holdToPasteService,
               let maxHistoryLength,
               let hotKeyPresetRawValue,
-              let keepAwakeEnabled else {
+              let keepAwakeEnabled,
+              let holdToPasteEnabled,
+              let repeatPasteWhileHolding else {
             return
         }
 
@@ -109,9 +125,13 @@ final class ClipboardPanelController: NSObject {
             panelState: panelState,
             loginItemService: loginItemService,
             keepAwakeService: keepAwakeService,
+            lidSleepOverrideService: lidSleepOverrideService,
+            holdToPasteService: holdToPasteService,
             maxHistoryLength: maxHistoryLength,
             hotKeyPresetRawValue: hotKeyPresetRawValue,
             keepAwakeEnabled: keepAwakeEnabled,
+            holdToPasteEnabled: holdToPasteEnabled,
+            repeatPasteWhileHolding: repeatPasteWhileHolding,
             dismiss: { [weak self] in
                 self?.hidePanel()
             },
@@ -238,7 +258,9 @@ final class ClipboardPanelController: NSObject {
 
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
-                self?.hidePanel()
+                if self?.shouldHideForGlobalMouseEvent() == true {
+                    self?.hidePanel()
+                }
             }
         }
     }
@@ -265,7 +287,25 @@ final class ClipboardPanelController: NSObject {
             return false
         }
 
-        return event.window !== panel
+        return !panel.frame.contains(screenLocation(for: event))
+    }
+
+    private func shouldHideForGlobalMouseEvent() -> Bool {
+        guard let panel, panel.isVisible else {
+            return false
+        }
+
+        return !panel.frame.contains(NSEvent.mouseLocation)
+    }
+
+    private func screenLocation(for event: NSEvent) -> NSPoint {
+        guard let eventWindow = event.window else {
+            return NSEvent.mouseLocation
+        }
+
+        return eventWindow.convertToScreen(
+            NSRect(origin: event.locationInWindow, size: .zero)
+        ).origin
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
