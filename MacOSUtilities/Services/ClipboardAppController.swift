@@ -13,6 +13,8 @@ final class ClipboardAppController: ObservableObject {
     private weak var holdToPasteService: HoldToPasteService?
     private var isConfigured = false
     private var registeredHotKeyRawValue: String?
+    private var configuredHotKeyRawValue = HotKeyPreset.commandShiftV.rawValue
+    private var holdToPasteOwnsCommandShiftV = false
     private var didReportHotKeyFailure = false
 
     func configure(
@@ -75,10 +77,20 @@ final class ClipboardAppController: ObservableObject {
             isConfigured = true
         }
 
-        updateHotKey(rawValue: hotKeyPresetRawValue.wrappedValue)
+        configuredHotKeyRawValue = hotKeyPresetRawValue.wrappedValue
+        updateHotKey(rawValue: configuredHotKeyRawValue)
     }
 
     func updateHotKey(rawValue: String) {
+        configuredHotKeyRawValue = rawValue
+
+        if holdToPasteOwnsCommandShiftV,
+           HotKeyPreset(rawValue: rawValue) == .commandShiftV {
+            hotKeyService.unregister()
+            registeredHotKeyRawValue = nil
+            return
+        }
+
         guard registeredHotKeyRawValue != rawValue else {
             return
         }
@@ -108,10 +120,19 @@ final class ClipboardAppController: ObservableObject {
         }
 
         if enabled {
-            return holdToPasteService.start()
+            let didStart = holdToPasteService.start()
+            if didStart, HotKeyPreset(rawValue: configuredHotKeyRawValue) == .commandShiftV {
+                // The hold-to-paste shortcut owns Command-Shift-V while enabled.
+                hotKeyService.unregister()
+                registeredHotKeyRawValue = nil
+                holdToPasteOwnsCommandShiftV = true
+            }
+            return didStart
         }
 
         holdToPasteService.stop()
+        holdToPasteOwnsCommandShiftV = false
+        updateHotKey(rawValue: configuredHotKeyRawValue)
         return false
     }
 

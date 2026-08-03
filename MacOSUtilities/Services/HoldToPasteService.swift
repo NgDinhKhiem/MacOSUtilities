@@ -86,12 +86,12 @@ final class HoldToPasteService: ObservableObject {
         }
 
         guard ensureInputMonitoringPermission() else {
-            statusMessage = "Allow Input Monitoring to detect held Command-V."
+            statusMessage = "Allow Input Monitoring to detect held Command-Shift-V."
             return false
         }
 
         guard eventTap.start() else {
-            statusMessage = "Command-V hold detection could not start."
+            statusMessage = "Command-Shift-V hold detection could not start."
             return false
         }
 
@@ -243,7 +243,7 @@ private final class HoldToPasteEventTap {
     private var runLoopSource: CFRunLoopSource?
     private var holdWorkItem: DispatchWorkItem?
     private var repeatWorkItem: DispatchWorkItem?
-    private var isTrackingCommandV = false
+    private var isTrackingCommandShiftV = false
     private var isPickerVisible = false
     private var suppressNextVKeyUp = false
     private var didRepeatPaste = false
@@ -318,13 +318,13 @@ private final class HoldToPasteEventTap {
 
         let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
 
-        if type == .keyDown, keyCode == CGKeyCode(kVK_ANSI_V), isEligibleCommandV(event) {
+        if type == .keyDown, keyCode == CGKeyCode(kVK_ANSI_V), isEligibleCommandShiftV(event) {
             beginTracking()
             return nil
         }
 
         if type == .keyUp, keyCode == CGKeyCode(kVK_ANSI_V) {
-            if isTrackingCommandV {
+            if isTrackingCommandShiftV {
                 finishTracking()
                 return nil
             }
@@ -336,8 +336,8 @@ private final class HoldToPasteEventTap {
         }
 
         if type == .flagsChanged,
-           isTrackingCommandV,
-           !event.flags.contains(.maskCommand) {
+           isTrackingCommandShiftV,
+           !isEligibleCommandShiftV(event) {
             finishTracking(suppressVKeyUp: true)
             return Unmanaged.passUnretained(event)
         }
@@ -377,26 +377,26 @@ private final class HoldToPasteEventTap {
         }
     }
 
-    private func isEligibleCommandV(_ event: CGEvent) -> Bool {
+    private func isEligibleCommandShiftV(_ event: CGEvent) -> Bool {
         let flags = event.flags
         return flags.contains(.maskCommand)
-            && !flags.contains(.maskShift)
+            && flags.contains(.maskShift)
             && !flags.contains(.maskControl)
             && !flags.contains(.maskAlternate)
             && !flags.contains(.maskSecondaryFn)
     }
 
     private func beginTracking() {
-        guard !isTrackingCommandV else {
+        guard !isTrackingCommandShiftV else {
             return
         }
 
-        isTrackingCommandV = true
+        isTrackingCommandShiftV = true
         isPickerVisible = false
         targetApplication = NSWorkspace.shared.frontmostApplication
 
         let workItem = DispatchWorkItem { [weak self] in
-            guard let self, self.isTrackingCommandV else {
+            guard let self, self.isTrackingCommandShiftV else {
                 return
             }
 
@@ -432,7 +432,7 @@ private final class HoldToPasteEventTap {
         holdWorkItem = nil
         repeatWorkItem?.cancel()
         repeatWorkItem = nil
-        isTrackingCommandV = false
+        isTrackingCommandShiftV = false
         isPickerVisible = false
         self.suppressNextVKeyUp = suppressVKeyUp
         didRepeatPaste = false
@@ -446,7 +446,7 @@ private final class HoldToPasteEventTap {
 
         let workItem = DispatchWorkItem { [weak self] in
             guard let self,
-                  self.isTrackingCommandV,
+                  self.isTrackingCommandShiftV,
                   self.isPickerVisible,
                   self.repeatsWhileHeld else {
                 return
