@@ -8,9 +8,13 @@ struct ContentView: View {
     @ObservedObject var store: ClipboardHistoryStore
     @ObservedObject var loginItemService: LoginItemService
     @ObservedObject var keepAwakeService: KeepAwakeService
+    @ObservedObject var lidSleepOverrideService: LidSleepOverrideService
+    @ObservedObject var holdToPasteService: HoldToPasteService
     @Binding var maxHistoryLength: Int
     @Binding var hotKeyPresetRawValue: String
     @Binding var keepAwakeEnabled: Bool
+    @Binding var holdToPasteEnabled: Bool
+    @Binding var repeatPasteWhileHolding: Bool
 
     let showPanel: () -> Void
     let showScreenshotOverlay: () -> Void
@@ -68,9 +72,13 @@ struct ContentView: View {
             ClipboardSettingsView(
                 loginItemService: loginItemService,
                 keepAwakeService: keepAwakeService,
+                lidSleepOverrideService: lidSleepOverrideService,
+                holdToPasteService: holdToPasteService,
                 maxHistoryLength: $maxHistoryLength,
                 hotKeyPresetRawValue: $hotKeyPresetRawValue,
                 keepAwakeEnabled: $keepAwakeEnabled,
+                holdToPasteEnabled: $holdToPasteEnabled,
+                repeatPasteWhileHolding: $repeatPasteWhileHolding,
                 clearAll: store.clear,
                 isCompact: false
             )
@@ -90,9 +98,13 @@ struct ContentView: View {
         store: ClipboardHistoryStore.previewStore,
         loginItemService: LoginItemService(),
         keepAwakeService: KeepAwakeService(),
+        lidSleepOverrideService: LidSleepOverrideService(),
+        holdToPasteService: HoldToPasteService(),
         maxHistoryLength: .constant(30),
         hotKeyPresetRawValue: .constant(HotKeyPreset.commandShiftV.rawValue),
         keepAwakeEnabled: .constant(false),
+        holdToPasteEnabled: .constant(false),
+        repeatPasteWhileHolding: .constant(false),
         showPanel: {},
         showScreenshotOverlay: {}
     )

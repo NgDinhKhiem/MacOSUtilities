@@ -3,9 +3,13 @@ import SwiftUI
 struct ClipboardSettingsView: View {
     @ObservedObject var loginItemService: LoginItemService
     @ObservedObject var keepAwakeService: KeepAwakeService
+    @ObservedObject var lidSleepOverrideService: LidSleepOverrideService
+    @ObservedObject var holdToPasteService: HoldToPasteService
     @Binding var maxHistoryLength: Int
     @Binding var hotKeyPresetRawValue: String
     @Binding var keepAwakeEnabled: Bool
+    @Binding var holdToPasteEnabled: Bool
+    @Binding var repeatPasteWhileHolding: Bool
 
     let clearAll: () -> Void
     let isCompact: Bool
@@ -51,10 +55,33 @@ struct ClipboardSettingsView: View {
                 .toggleStyle(.switch)
                 .disabled(keepAwakeService.isLowPowerModeEnabled)
 
+                Toggle(isOn: $holdToPasteEnabled) {
+                    Label("Hold Command-V to Paste", systemImage: "command")
+                }
+                .toggleStyle(.switch)
+
+                Toggle(isOn: $repeatPasteWhileHolding) {
+                    Label("Repeat Paste While Holding", systemImage: "repeat")
+                }
+                .toggleStyle(.switch)
+                .disabled(!holdToPasteEnabled)
+
                 if keepAwakeService.isLowPowerModeEnabled {
                     Text("Unavailable while Low Power Mode is on")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                }
+
+                if let lidSleepStatus = lidSleepOverrideService.statusMessage {
+                    Text(lidSleepStatus)
+                        .font(.caption2)
+                        .foregroundStyle(lidSleepOverrideService.isActive ? Color.secondary : Color.orange)
+                }
+
+                if let holdToPasteStatus = holdToPasteService.statusMessage {
+                    Text(holdToPasteStatus)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
                 }
 
             }
@@ -90,6 +117,7 @@ struct ClipboardSettingsView: View {
         .onAppear {
             maxHistoryLength = ClipboardHistoryStore.clampedMaxHistoryLength(maxHistoryLength)
             loginItemService.refresh()
+            lidSleepOverrideService.refreshCurrentSetting()
             if HotKeyPreset(rawValue: hotKeyPresetRawValue) == nil {
                 hotKeyPresetRawValue = HotKeyPreset.commandShiftV.rawValue
             }
