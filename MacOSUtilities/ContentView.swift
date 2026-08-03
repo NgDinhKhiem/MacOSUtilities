@@ -101,7 +101,7 @@ struct ContentView: View {
         lidSleepOverrideService: LidSleepOverrideService(),
         holdToPasteService: HoldToPasteService(),
         maxHistoryLength: .constant(30),
-        hotKeyPresetRawValue: .constant(HotKeyPreset.commandShiftV.rawValue),
+        hotKeyPresetRawValue: .constant(HotKeyPreset.commandShiftC.rawValue),
         keepAwakeEnabled: .constant(false),
         holdToPasteEnabled: .constant(false),
         repeatPasteWhileHolding: .constant(false),

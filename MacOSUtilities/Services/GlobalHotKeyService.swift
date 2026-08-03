@@ -10,7 +10,7 @@ protocol GlobalHotKeyPreset {
 }
 
 enum HotKeyPreset: String, CaseIterable, Identifiable, GlobalHotKeyPreset {
-    case commandShiftV
+    case commandShiftC
     case commandOptionV
     case controlOptionV
 
@@ -18,8 +18,8 @@ enum HotKeyPreset: String, CaseIterable, Identifiable, GlobalHotKeyPreset {
 
     var displayName: String {
         switch self {
-        case .commandShiftV:
-            return "Command-Shift-V"
+        case .commandShiftC:
+            return "Command-Shift-C"
         case .commandOptionV:
             return "Command-Option-V"
         case .controlOptionV:
@@ -28,12 +28,17 @@ enum HotKeyPreset: String, CaseIterable, Identifiable, GlobalHotKeyPreset {
     }
 
     var carbonKeyCode: UInt32 {
-        UInt32(kVK_ANSI_V)
+        switch self {
+        case .commandShiftC:
+            return UInt32(kVK_ANSI_C)
+        case .commandOptionV, .controlOptionV:
+            return UInt32(kVK_ANSI_V)
+        }
     }
 
     var carbonModifiers: UInt32 {
         switch self {
-        case .commandShiftV:
+        case .commandShiftC:
             return UInt32(cmdKey) | UInt32(shiftKey)
         case .commandOptionV:
             return UInt32(cmdKey) | UInt32(optionKey)
@@ -44,7 +49,7 @@ enum HotKeyPreset: String, CaseIterable, Identifiable, GlobalHotKeyPreset {
 
     var hotKeyID: UInt32 {
         switch self {
-        case .commandShiftV:
+        case .commandShiftC:
             return 1
         case .commandOptionV:
             return 2
