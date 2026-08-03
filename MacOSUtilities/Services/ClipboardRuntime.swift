@@ -39,10 +39,14 @@ final class ClipboardRuntime: ObservableObject {
         )
 
         let savedHotKey = UserDefaults.standard.string(forKey: AppPreferenceKeys.hotKeyPreset)
-        if let savedHotKey, HotKeyPreset(rawValue: savedHotKey) != nil {
+        if savedHotKey == "commandShiftV" {
+            let migratedHotKey = HotKeyPreset.commandShiftC.rawValue
+            self.hotKeyPresetRawValue = migratedHotKey
+            UserDefaults.standard.set(migratedHotKey, forKey: AppPreferenceKeys.hotKeyPreset)
+        } else if let savedHotKey, HotKeyPreset(rawValue: savedHotKey) != nil {
             self.hotKeyPresetRawValue = savedHotKey
         } else {
-            self.hotKeyPresetRawValue = HotKeyPreset.commandShiftV.rawValue
+            self.hotKeyPresetRawValue = HotKeyPreset.commandShiftC.rawValue
         }
 
         self.keepAwakeEnabled = UserDefaults.standard.bool(forKey: AppPreferenceKeys.keepAwakeEnabled)
@@ -58,7 +62,7 @@ final class ClipboardRuntime: ObservableObject {
     }
 
     var currentHotKeyPreset: HotKeyPreset {
-        HotKeyPreset(rawValue: hotKeyPresetRawValue) ?? .commandShiftV
+        HotKeyPreset(rawValue: hotKeyPresetRawValue) ?? .commandShiftC
     }
 
     var maxHistoryLengthBinding: Binding<Int> {
@@ -162,7 +166,7 @@ final class ClipboardRuntime: ObservableObject {
     }
 
     func setHotKeyPreset(rawValue: String) {
-        let preset = HotKeyPreset(rawValue: rawValue) ?? .commandShiftV
+        let preset = HotKeyPreset(rawValue: rawValue) ?? .commandShiftC
         guard hotKeyPresetRawValue != preset.rawValue else {
             return
         }

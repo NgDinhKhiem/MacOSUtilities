@@ -441,6 +441,14 @@ struct MacOSUtilitiesTests {
         #expect(preset.carbonModifiers == UInt32(cmdKey) | UInt32(shiftKey))
     }
 
+    @Test func clipboardHistoryHotKeyUsesCommandShiftC() {
+        let preset = HotKeyPreset.commandShiftC
+
+        #expect(preset.displayName == "Command-Shift-C")
+        #expect(preset.carbonKeyCode == UInt32(kVK_ANSI_C))
+        #expect(preset.carbonModifiers == UInt32(cmdKey) | UInt32(shiftKey))
+    }
+
     @MainActor
     @Test func keepAwakeDoesNotStartInLowPowerMode() {
         let assertions = MockKeepAwakeAssertionManager()
