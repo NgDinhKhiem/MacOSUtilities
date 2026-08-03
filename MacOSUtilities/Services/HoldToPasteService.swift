@@ -18,7 +18,7 @@ final class HoldToPasteService: ObservableObject {
     private var pendingRepeatPasteWorkItem: DispatchWorkItem?
 
     init() {
-        eventTap.onPickerRequested = { [weak self] in
+        eventTap.onHoldBegan = { [weak self] in
             Task { @MainActor in
                 self?.presentPicker?()
             }
@@ -33,9 +33,9 @@ final class HoldToPasteService: ObservableObject {
                 self?.moveTab?(direction)
             }
         }
-        eventTap.onConfirm = { [weak self] targetApplication in
+        eventTap.onConfirm = { [weak self] targetApplication, didRepeatPaste in
             Task { @MainActor in
-                self?.pasteSelectedItem(into: targetApplication, dismissingPicker: true)
+                self?.finishPaste(into: targetApplication, didRepeatPaste: didRepeatPaste)
             }
         }
         eventTap.onRepeatPaste = { [weak self] targetApplication in
@@ -49,9 +49,9 @@ final class HoldToPasteService: ObservableObject {
                 self?.dismissPicker?()
             }
         }
-        eventTap.onShortcutReleased = { [weak self] in
+        eventTap.onQuickPaste = { [weak self] targetApplication in
             Task { @MainActor in
-                self?.cancelPendingRepeatPaste()
+                self?.sendCommandV(to: targetApplication)
             }
         }
     }
@@ -86,12 +86,12 @@ final class HoldToPasteService: ObservableObject {
         }
 
         guard ensureInputMonitoringPermission() else {
-            statusMessage = "Allow Input Monitoring to detect Command-Shift-V."
+            statusMessage = "Allow Input Monitoring to detect held Command-Shift-V."
             return false
         }
 
         guard eventTap.start() else {
-            statusMessage = "Command-Shift-V picker shortcut could not start."
+            statusMessage = "Command-Shift-V hold detection could not start."
             return false
         }
 
@@ -104,6 +104,15 @@ final class HoldToPasteService: ObservableObject {
         cancelPendingRepeatPaste()
         dismissPicker?()
         statusMessage = nil
+    }
+
+    private func finishPaste(into targetApplication: NSRunningApplication?, didRepeatPaste: Bool) {
+        if didRepeatPaste {
+            cancelPendingRepeatPaste()
+            dismissPicker?()
+        } else {
+            pasteSelectedItem(into: targetApplication, dismissingPicker: true)
+        }
     }
 
     private func pasteSelectedItem(
@@ -126,7 +135,7 @@ final class HoldToPasteService: ObservableObject {
             return
         }
 
-        sendCommandV(to: targetApplication, cancelsWhenShortcutEnds: !dismissingPicker)
+        sendCommandV(to: targetApplication, cancelsWhenHoldEnds: !dismissingPicker)
     }
 
     private func ensureAccessibilityPermission() -> Bool {
@@ -158,7 +167,7 @@ final class HoldToPasteService: ObservableObject {
 
     private func sendCommandV(
         to targetApplication: NSRunningApplication?,
-        cancelsWhenShortcutEnds: Bool = false
+        cancelsWhenHoldEnds: Bool = false
     ) {
         if targetApplication?.isActive == false {
             targetApplication?.activate(options: [.activateAllWindows])
@@ -203,7 +212,7 @@ final class HoldToPasteService: ObservableObject {
             }
         }
 
-        if cancelsWhenShortcutEnds {
+        if cancelsWhenHoldEnds {
             pendingRepeatPasteWorkItem?.cancel()
             pendingRepeatPasteWorkItem = workItem
         }
@@ -220,22 +229,24 @@ final class HoldToPasteService: ObservableObject {
 private final class HoldToPasteEventTap {
     static let syntheticEventMarker: Int64 = 1_297_036_624
 
-    var onPickerRequested: (() -> Void)?
+    var onHoldBegan: (() -> Void)?
     var onMoveSelection: ((Int) -> Void)?
     var onMoveTab: ((Int) -> Void)?
-    var onConfirm: ((NSRunningApplication?) -> Void)?
+    var onConfirm: ((NSRunningApplication?, Bool) -> Void)?
     var onRepeatPaste: ((NSRunningApplication?) -> Void)?
     var onCancel: (() -> Void)?
-    var onShortcutReleased: (() -> Void)?
+    var onQuickPaste: ((NSRunningApplication?) -> Void)?
 
     private(set) var isRunning = false
     var repeatsWhileHeld = false
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private var holdWorkItem: DispatchWorkItem?
     private var repeatWorkItem: DispatchWorkItem?
-    private var isShortcutPressed = false
+    private var isTrackingCommandShiftV = false
     private var isPickerVisible = false
     private var suppressNextVKeyUp = false
+    private var didRepeatPaste = false
     private var targetApplication: NSRunningApplication?
 
     func start() -> Bool {
@@ -278,7 +289,7 @@ private final class HoldToPasteEventTap {
     }
 
     func stop() {
-        resetPicker(suppressVKeyUp: false)
+        resetTracking(suppressVKeyUp: false)
 
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
@@ -308,13 +319,13 @@ private final class HoldToPasteEventTap {
         let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
 
         if type == .keyDown, keyCode == CGKeyCode(kVK_ANSI_V), isEligibleCommandShiftV(event) {
-            openPicker()
+            beginTracking()
             return nil
         }
 
         if type == .keyUp, keyCode == CGKeyCode(kVK_ANSI_V) {
-            if isShortcutPressed {
-                releaseShortcut()
+            if isTrackingCommandShiftV {
+                finishTracking()
                 return nil
             }
 
@@ -325,9 +336,9 @@ private final class HoldToPasteEventTap {
         }
 
         if type == .flagsChanged,
-           isShortcutPressed,
+           isTrackingCommandShiftV,
            !isEligibleCommandShiftV(event) {
-            releaseShortcut(suppressVKeyUp: true)
+            finishTracking(suppressVKeyUp: true)
             return Unmanaged.passUnretained(event)
         }
 
@@ -356,14 +367,9 @@ private final class HoldToPasteEventTap {
                 onMoveTab?(1)
             }
             return nil
-        case CGKeyCode(kVK_Return), CGKeyCode(kVK_ANSI_KeypadEnter):
-            if type == .keyDown {
-                confirmPicker()
-            }
-            return nil
         case CGKeyCode(kVK_Escape):
             if type == .keyDown {
-                cancelPicker()
+                cancelTracking()
             }
             return nil
         default:
@@ -380,45 +386,56 @@ private final class HoldToPasteEventTap {
             && !flags.contains(.maskSecondaryFn)
     }
 
-    private func openPicker() {
-        guard !isShortcutPressed else {
+    private func beginTracking() {
+        guard !isTrackingCommandShiftV else {
             return
         }
 
-        isShortcutPressed = true
-        if !isPickerVisible {
-            isPickerVisible = true
-            targetApplication = NSWorkspace.shared.frontmostApplication
-            onPickerRequested?()
+        isTrackingCommandShiftV = true
+        isPickerVisible = false
+        targetApplication = NSWorkspace.shared.frontmostApplication
+
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.isTrackingCommandShiftV else {
+                return
+            }
+
+            self.isPickerVisible = true
+            self.didRepeatPaste = false
+            self.onHoldBegan?()
+            self.scheduleRepeatPaste()
         }
-        scheduleRepeatPaste()
+        holdWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
     }
 
-    private func releaseShortcut(suppressVKeyUp: Bool = false) {
-        repeatWorkItem?.cancel()
-        repeatWorkItem = nil
-        isShortcutPressed = false
-        self.suppressNextVKeyUp = suppressVKeyUp
-        onShortcutReleased?()
-    }
-
-    private func confirmPicker() {
+    private func finishTracking(suppressVKeyUp: Bool = false) {
+        let shouldConfirmPicker = isPickerVisible
+        let didRepeatPaste = didRepeatPaste
         let targetApplication = targetApplication
-        resetPicker(suppressVKeyUp: false)
-        onConfirm?(targetApplication)
+        resetTracking(suppressVKeyUp: suppressVKeyUp)
+
+        if shouldConfirmPicker {
+            onConfirm?(targetApplication, didRepeatPaste)
+        } else {
+            onQuickPaste?(targetApplication)
+        }
     }
 
-    private func cancelPicker() {
-        resetPicker(suppressVKeyUp: false)
+    private func cancelTracking() {
+        resetTracking(suppressVKeyUp: true)
         onCancel?()
     }
 
-    private func resetPicker(suppressVKeyUp: Bool) {
+    private func resetTracking(suppressVKeyUp: Bool) {
+        holdWorkItem?.cancel()
+        holdWorkItem = nil
         repeatWorkItem?.cancel()
         repeatWorkItem = nil
-        isShortcutPressed = false
+        isTrackingCommandShiftV = false
         isPickerVisible = false
         self.suppressNextVKeyUp = suppressVKeyUp
+        didRepeatPaste = false
         targetApplication = nil
     }
 
@@ -429,12 +446,13 @@ private final class HoldToPasteEventTap {
 
         let workItem = DispatchWorkItem { [weak self] in
             guard let self,
-                  self.isShortcutPressed,
+                  self.isTrackingCommandShiftV,
                   self.isPickerVisible,
                   self.repeatsWhileHeld else {
                 return
             }
 
+            self.didRepeatPaste = true
             self.onRepeatPaste?(self.targetApplication)
             self.scheduleRepeatPaste(after: 0.28)
         }
