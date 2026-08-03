@@ -56,7 +56,7 @@ struct ClipboardSettingsView: View {
                 .disabled(keepAwakeService.isLowPowerModeEnabled)
 
                 Toggle(isOn: $holdToPasteEnabled) {
-                    Label("Hold Command-Shift-V to Paste", systemImage: "command")
+                    Label("Paste Picker: Command-Shift-V", systemImage: "command")
                 }
                 .toggleStyle(.switch)
 
