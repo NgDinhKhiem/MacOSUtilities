@@ -171,6 +171,34 @@ struct MacOSUtilitiesTests {
     }
 
     @MainActor
+    @Test func holdToPastePickerSeparatesTabsAndTracksSelectedItem() {
+        let state = ClipboardPastePickerState()
+        let recent = makeEntry(text: "Recent value")
+        let savedEntry = LongTermClipboardEntry(
+            title: "Saved value",
+            entry: makeEntry(text: "Original saved value")
+        )
+
+        state.show(recent: [recent], saved: [savedEntry])
+
+        #expect(state.selectedTab == .recent)
+        #expect(state.recentCandidates.count == 1)
+        #expect(state.savedCandidates.count == 1)
+        #expect(state.selectedCandidate?.title == "Recent value")
+        #expect(state.selectedCandidateID == state.recentCandidates.first?.id)
+
+        state.moveSelection(by: 1)
+
+        #expect(state.selectedCandidate?.title == "Recent value")
+
+        state.moveTab(by: 1)
+
+        #expect(state.selectedCandidate?.title == "Saved value")
+        #expect(state.selectedCandidateID == state.savedCandidates.first?.id)
+        #expect(state.selectedCandidate?.items == savedEntry.entry.items)
+    }
+
+    @MainActor
     @Test func longTermRestoreWritesOriginalStoredRepresentations() {
         let fileURL = temporaryLongTermStoreURL()
         defer { try? FileManager.default.removeItem(at: fileURL) }
@@ -307,6 +335,20 @@ struct MacOSUtilitiesTests {
             .blue,
             .purple
         ])
+    }
+
+    @Test func lidSleepSettingParserReadsLivePmsetOutput() {
+        #expect(
+            LidSleepOverrideService.sleepDisabledSetting(
+                from: "System-wide power settings:\n SleepDisabled        1\n"
+            ) == true
+        )
+        #expect(
+            LidSleepOverrideService.sleepDisabledSetting(
+                from: "System-wide power settings:\n SleepDisabled        0\n"
+            ) == false
+        )
+        #expect(LidSleepOverrideService.sleepDisabledSetting(from: "No matching setting") == nil)
     }
 
     @Test func screenshotCommandPolicyCancelsTextBeforeDiscardingSession() {
