@@ -34,9 +34,16 @@ enum ClipboardPanelTab: String, CaseIterable, Identifiable {
     }
 }
 
+enum ClipboardPanelLayout {
+    static let mainSize = CGSize(width: 446, height: 462)
+    static let settingsSidebarWidth: CGFloat = 340
+    static let sidebarSpacing: CGFloat = 10
+}
+
 @MainActor
 final class ClipboardPanelState: ObservableObject {
     @Published var selectedTab: ClipboardPanelTab = .history
+    @Published var isShowingSettings = false
 }
 
 struct ClipboardHistoryPanelView: View {
@@ -56,39 +63,27 @@ struct ClipboardHistoryPanelView: View {
     let dismiss: () -> Void
     let restore: (ClipboardHistoryEntry) -> Void
     let restoreLongTerm: (LongTermClipboardEntry) -> Void
+    @ObservedObject var updateService: UpdateService = .shared
 
-    @State private var isShowingSettings = false
     @State private var savingEntry: ClipboardHistoryEntry?
     @State private var longTermTitle = ""
     @FocusState private var isTitleFieldFocused: Bool
     @Namespace private var tabBubbleNamespace
 
     var body: some View {
+        mainPanel
+            .onChange(of: panelState.selectedTab) { _, newTab in
+                selectFirst(in: newTab)
+                cancelSavingLongTerm()
+            }
+    }
+
+    private var mainPanel: some View {
         ZStack {
             AmbientGlassBackdrop()
 
             VStack(spacing: 10) {
                 header
-
-                if isShowingSettings {
-                    ClipboardSettingsView(
-                        loginItemService: loginItemService,
-                        keepAwakeService: keepAwakeService,
-                        lidSleepOverrideService: lidSleepOverrideService,
-                        holdToPasteService: holdToPasteService,
-                        maxHistoryLength: $maxHistoryLength,
-                        hotKeyPresetRawValue: $hotKeyPresetRawValue,
-                        keepAwakeEnabled: $keepAwakeEnabled,
-                        holdToPasteEnabled: $holdToPasteEnabled,
-                        repeatPasteWhileHolding: $repeatPasteWhileHolding,
-                        clearAll: store.clear,
-                        isCompact: true
-                    )
-                    .padding(12)
-                    .glassSurface(material: .ultraThinMaterial)
-                    .padding(.horizontal, 12)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
 
                 if let savingEntry {
                     saveLongTermEditor(for: savingEntry)
@@ -118,17 +113,8 @@ struct ClipboardHistoryPanelView: View {
             }
             .padding(10)
         }
-        .frame(width: 446, height: 462)
-        .clipShape(RoundedRectangle(cornerRadius: GlassmorphismStyle.panelCornerRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: GlassmorphismStyle.panelCornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8)
-        }
-        .shadow(color: .black.opacity(0.24), radius: 24, x: 0, y: 18)
-        .onChange(of: panelState.selectedTab) { _, newTab in
-            selectFirst(in: newTab)
-            cancelSavingLongTerm()
-        }
+        .frame(width: ClipboardPanelLayout.mainSize.width, height: ClipboardPanelLayout.mainSize.height)
+        .floatingPanelChrome()
     }
 
     private var header: some View {
@@ -153,12 +139,22 @@ struct ClipboardHistoryPanelView: View {
                 Spacer()
 
                 Button {
-                    isShowingSettings.toggle()
+                    panelState.isShowingSettings.toggle()
                 } label: {
                     Image(systemName: "gearshape")
                 }
-                .buttonStyle(GlassIconButtonStyle(tint: .accentColor, size: 30, isProminent: isShowingSettings))
-                .help("Settings")
+                .buttonStyle(GlassIconButtonStyle(tint: .accentColor, size: 30, isProminent: panelState.isShowingSettings))
+                .overlay(alignment: .topTrailing) {
+                    if updateService.isUpdateAvailable {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1))
+                            .offset(x: 1, y: -1)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .help(updateService.isUpdateAvailable ? "Settings — update available" : "Settings")
 
                 Button(action: dismiss) {
                     Image(systemName: "xmark")
@@ -379,7 +375,7 @@ struct ClipboardHistoryPanelView: View {
     private func beginSavingLongTerm(_ entry: ClipboardHistoryEntry) {
         savingEntry = entry
         longTermTitle = ""
-        isShowingSettings = false
+        panelState.isShowingSettings = false
 
         Task { @MainActor in
             isTitleFieldFocused = true
@@ -415,5 +411,16 @@ struct ClipboardHistoryPanelView: View {
         case .longTerm:
             longTermStore.selectFirst()
         }
+    }
+}
+
+extension View {
+    func floatingPanelChrome() -> some View {
+        clipShape(RoundedRectangle(cornerRadius: GlassmorphismStyle.panelCornerRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: GlassmorphismStyle.panelCornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.24), radius: 24, x: 0, y: 18)
     }
 }

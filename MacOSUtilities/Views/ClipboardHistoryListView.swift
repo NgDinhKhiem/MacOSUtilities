@@ -369,6 +369,10 @@ private struct ClipboardHistoryRow: View {
     var isDragging: Bool = false
     var allowsBookmarkSwipe = false
     var swipeAction: ClipboardRowSwipeAction?
+    /// Hidden rows never render the value: no thumbnail, no text preview.
+    var isValueHidden = false
+    /// Non-nil while the row's title is being renamed inline.
+    var renameEditor: ClipboardRenameEditor? = nil
 
     var body: some View {
         ZStack {
@@ -388,17 +392,27 @@ private struct ClipboardHistoryRow: View {
 
     private var rowContent: some View {
         HStack(spacing: 8) {
-            ClipboardPreviewIcon(
-                entry: entry,
-                isSelected: isSelected,
-                isPanel: isPanel
-            )
+            if isValueHidden {
+                ClipboardHiddenIcon(isSelected: isSelected && isPanel)
+            } else {
+                ClipboardPreviewIcon(
+                    entry: entry,
+                    isSelected: isSelected,
+                    isPanel: isPanel
+                )
+            }
 
-            Text(titleOverride ?? entry.preview.title)
-                .font(isPanel ? .callout : .body)
-                .fontWeight(isPanel ? .medium : .regular)
-                .foregroundStyle(isSelected && isPanel ? .white : .primary)
-                .lineLimit(1)
+            if let renameEditor {
+                ClipboardRenameField(editor: renameEditor)
+            } else if isValueHidden {
+                hiddenTitle
+            } else {
+                Text(titleOverride ?? entry.preview.title)
+                    .font(isPanel ? .callout : .body)
+                    .fontWeight(isPanel ? .medium : .regular)
+                    .foregroundStyle(isSelected && isPanel ? .white : .primary)
+                    .lineLimit(1)
+            }
 
             Spacer(minLength: 0)
         }
@@ -443,6 +457,38 @@ private struct ClipboardHistoryRow: View {
                             .padding(.vertical, ClipboardRowMetrics.rowBackgroundVerticalInset)
                     }
             }
+        }
+    }
+
+    private var hiddenTitle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(titleOverride ?? LongTermClipboardEntry.hiddenPlaceholderTitle)
+                    .font(isPanel ? .callout : .body)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(isSelected && isPanel ? .white : .primary)
+                    .lineLimit(1)
+
+                Label("Hidden", systemImage: "eye.slash.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .textCase(.uppercase)
+                    .foregroundStyle(isSelected && isPanel ? Color.white : Color.purple)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule().fill(Color.purple.opacity(isSelected && isPanel ? 0.45 : 0.18))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(Color.purple.opacity(0.45), lineWidth: 0.6)
+                    )
+                    .fixedSize()
+            }
+
+            Text("\(entry.preview.typeLabel) · \(entry.preview.maskedValue)")
+                .font(.caption2.monospaced())
+                .foregroundStyle(isSelected && isPanel ? Color.white.opacity(0.75) : Color.secondary)
+                .lineLimit(1)
         }
     }
 
@@ -540,6 +586,8 @@ struct LongTermClipboardListView: View {
     @State private var previewEntryID: LongTermClipboardEntry.ID?
     @State private var previewTask: Task<Void, Never>?
     @State private var dragState: ClipboardRowDragState?
+    @State private var renamingEntryID: LongTermClipboardEntry.ID?
+    @State private var renameText = ""
 
     var body: some View {
         Group {
@@ -558,16 +606,21 @@ struct LongTermClipboardListView: View {
                         ForEach(store.entries) { entry in
                             ClipboardHistoryRow(
                                 entry: entry.entry,
-                                titleOverride: entry.displayTitle,
+                                titleOverride: entry.isHidden && !entry.hasCustomTitle ? nil : entry.displayTitle,
                                 isSelected: store.selectedEntryID == entry.id,
                                 isPanel: true,
                                 dragTranslation: dragState(for: entry.id)?.translation ?? .zero,
                                 isDragging: dragState?.id == entry.id,
-                                swipeAction: swipeAction(for: entry)
+                                swipeAction: swipeAction(for: entry),
+                                isValueHidden: entry.isHidden,
+                                renameEditor: renameEditor(for: entry)
                             )
                             .contentShape(Rectangle())
-                            .simultaneousGesture(reorderGesture(for: entry))
+                            .simultaneousGesture(reorderGesture(for: entry), including: renamingEntryID == entry.id ? .subviews : .all)
                             .onTapGesture {
+                                guard renamingEntryID != entry.id else {
+                                    return
+                                }
                                 restore(entry)
                             }
                             .onHover { isHovering in
@@ -585,6 +638,28 @@ struct LongTermClipboardListView: View {
                                 } label: {
                                     Label("Restore to Clipboard", systemImage: "doc.on.clipboard")
                                 }
+
+                                Button {
+                                    beginRenaming(entry)
+                                } label: {
+                                    Label("Rename…", systemImage: "pencil")
+                                }
+
+                                if entry.isHidden {
+                                    Button {
+                                        store.setHidden(false, for: entry)
+                                    } label: {
+                                        Label("Show Value", systemImage: "eye")
+                                    }
+                                } else {
+                                    Button {
+                                        hide(entry)
+                                    } label: {
+                                        Label("Hide Value", systemImage: "eye.slash")
+                                    }
+                                }
+
+                                Divider()
 
                                 Button(role: .destructive) {
                                     store.delete(entry)
@@ -608,8 +683,58 @@ struct LongTermClipboardListView: View {
         }
     }
 
+    private func renameEditor(for entry: LongTermClipboardEntry) -> ClipboardRenameEditor? {
+        guard renamingEntryID == entry.id else {
+            return nil
+        }
+
+        return ClipboardRenameEditor(
+            text: $renameText,
+            placeholder: entry.isHidden ? LongTermClipboardEntry.hiddenPlaceholderTitle : entry.entry.preview.title,
+            commit: { commitRename(entry) },
+            cancel: cancelRename
+        )
+    }
+
+    private func beginRenaming(_ entry: LongTermClipboardEntry) {
+        previewTask?.cancel()
+        previewEntryID = nil
+        store.selectedEntryID = entry.id
+        renameText = entry.title
+        renamingEntryID = entry.id
+    }
+
+    private func commitRename(_ entry: LongTermClipboardEntry) {
+        guard renamingEntryID == entry.id else {
+            return
+        }
+
+        store.updateTitle(for: entry, title: renameText)
+        cancelRename()
+    }
+
+    private func cancelRename() {
+        renamingEntryID = nil
+        renameText = ""
+    }
+
+    private func hide(_ entry: LongTermClipboardEntry) {
+        previewTask?.cancel()
+        if previewEntryID == entry.id {
+            previewEntryID = nil
+        }
+        store.setHidden(true, for: entry)
+    }
+
     private func updateHover(entry: LongTermClipboardEntry, isHovering: Bool) {
         previewTask?.cancel()
+
+        // Hidden values must not appear in the hover preview.
+        if isHovering && (entry.isHidden || renamingEntryID == entry.id) {
+            hoveredEntryID = entry.id
+            previewEntryID = nil
+            return
+        }
 
         if isHovering {
             hoveredEntryID = entry.id
@@ -708,11 +833,72 @@ struct LongTermClipboardListView: View {
 
     private func detailPreviewBinding(for entry: LongTermClipboardEntry) -> Binding<Bool> {
         Binding {
-            previewEntryID == entry.id
+            previewEntryID == entry.id && !entry.isHidden
         } set: { isPresented in
             if !isPresented, previewEntryID == entry.id {
                 previewEntryID = nil
             }
+        }
+    }
+}
+
+private struct ClipboardRenameEditor {
+    let text: Binding<String>
+    let placeholder: String
+    let commit: () -> Void
+    let cancel: () -> Void
+}
+
+private struct ClipboardRenameField: View {
+    let editor: ClipboardRenameEditor
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField(editor.placeholder, text: editor.text)
+            .textFieldStyle(.plain)
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .glassInputField(tint: .accentColor)
+            .focused($isFocused)
+            .onSubmit(editor.commit)
+            .onExitCommand(perform: editor.cancel)
+            .onChange(of: isFocused) { _, focused in
+                // Clicking elsewhere keeps what was typed, like Finder rename.
+                if !focused {
+                    editor.commit()
+                }
+            }
+            .onAppear {
+                Task { @MainActor in
+                    isFocused = true
+                }
+            }
+    }
+}
+
+private struct ClipboardHiddenIcon: View {
+    let isSelected: Bool
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: GlassmorphismStyle.iconCornerRadius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color.purple.opacity(0.55), Color.indigo.opacity(0.35)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+            Image(systemName: "lock.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: ClipboardRowMetrics.previewIconSize, height: ClipboardRowMetrics.previewIconSize)
+        .overlay {
+            RoundedRectangle(cornerRadius: GlassmorphismStyle.iconCornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(isSelected ? 0.35 : 0.22), lineWidth: 0.6)
         }
     }
 }
