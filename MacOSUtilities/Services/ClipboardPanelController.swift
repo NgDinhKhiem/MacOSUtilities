@@ -1,12 +1,16 @@
 import AppKit
+import Combine
 import SwiftUI
 
 private enum ClipboardSidePanelMetrics {
-    static let size = NSSize(width: 446, height: 462)
     static let screenInset: CGFloat = 16
     static let offscreenInset: CGFloat = 18
     static let showAnimationDuration = 0.22
     static let hideAnimationDuration = 0.16
+    static let sidebarShowDuration = 0.24
+    static let sidebarHideDuration = 0.18
+    /// How far the sidebar starts tucked behind the popup before sliding out.
+    static let sidebarSlideDistance: CGFloat = 48
 }
 
 private final class ClipboardHistorySidePanelWindow: NSPanel {
@@ -30,6 +34,7 @@ final class ClipboardPanelController: NSObject {
     private var maxHistoryLength: Binding<Int>?
     private var hotKeyPresetRawValue: Binding<String>?
     private var keepAwakeEnabled: Binding<Bool>?
+    private var closedLidEnabled: Binding<Bool>?
     private var holdToPasteEnabled: Binding<Bool>?
     private var repeatPasteWhileHolding: Binding<Bool>?
     private var restore: ((ClipboardHistoryEntry) -> Void)?
@@ -38,9 +43,26 @@ final class ClipboardPanelController: NSObject {
     private let panelState = ClipboardPanelState()
     private var panel: ClipboardHistorySidePanelWindow?
     private var hostingController: NSHostingController<ClipboardHistoryPanelView>?
+    private var settingsPanel: ClipboardHistorySidePanelWindow?
+    private var settingsHostingController: NSHostingController<ClipboardSettingsSidebarView>?
     private var localKeyMonitor: Any?
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
+    private var settingsVisibilityCancellable: AnyCancellable?
+
+    override init() {
+        super.init()
+
+        // @Published emits in willSet; hop to the next main-queue turn so the new value
+        // is stored before windows are shown or hidden.
+        settingsVisibilityCancellable = panelState.$isShowingSettings
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isShowingSettings in
+                self?.settingsVisibilityChanged(isShowingSettings)
+            }
+    }
 
     func configure(
         store: ClipboardHistoryStore,
@@ -52,6 +74,7 @@ final class ClipboardPanelController: NSObject {
         maxHistoryLength: Binding<Int>,
         hotKeyPresetRawValue: Binding<String>,
         keepAwakeEnabled: Binding<Bool>,
+        closedLidEnabled: Binding<Bool>,
         holdToPasteEnabled: Binding<Bool>,
         repeatPasteWhileHolding: Binding<Bool>,
         restore: @escaping (ClipboardHistoryEntry) -> Void,
@@ -66,6 +89,7 @@ final class ClipboardPanelController: NSObject {
         self.maxHistoryLength = maxHistoryLength
         self.hotKeyPresetRawValue = hotKeyPresetRawValue
         self.keepAwakeEnabled = keepAwakeEnabled
+        self.closedLidEnabled = closedLidEnabled
         self.holdToPasteEnabled = holdToPasteEnabled
         self.repeatPasteWhileHolding = repeatPasteWhileHolding
         self.restore = restore
@@ -82,6 +106,8 @@ final class ClipboardPanelController: NSObject {
 
     func hidePanel() {
         removeEventMonitors()
+        panelState.isShowingSettings = false
+        hideSettingsPanel(animated: false)
 
         guard let panel, panel.isVisible else {
             return
@@ -95,6 +121,157 @@ final class ClipboardPanelController: NSObject {
         } completionHandler: { [weak panel] in
             panel?.orderOut(nil)
         }
+    }
+
+    private func settingsVisibilityChanged(_ isShowingSettings: Bool) {
+        if isShowingSettings {
+            showSettingsPanel()
+        } else {
+            hideSettingsPanel(animated: true)
+        }
+    }
+
+    private func showSettingsPanel() {
+        guard let panel, panel.isVisible,
+              let store,
+              let loginItemService,
+              let keepAwakeService,
+              let lidSleepOverrideService,
+              let holdToPasteService,
+              let maxHistoryLength,
+              let hotKeyPresetRawValue,
+              let keepAwakeEnabled,
+              let closedLidEnabled,
+              let holdToPasteEnabled,
+              let repeatPasteWhileHolding else {
+            return
+        }
+
+        let rootView = ClipboardSettingsSidebarView(
+            store: store,
+            panelState: panelState,
+            loginItemService: loginItemService,
+            keepAwakeService: keepAwakeService,
+            lidSleepOverrideService: lidSleepOverrideService,
+            holdToPasteService: holdToPasteService,
+            maxHistoryLength: maxHistoryLength,
+            hotKeyPresetRawValue: hotKeyPresetRawValue,
+            keepAwakeEnabled: keepAwakeEnabled,
+            closedLidEnabled: closedLidEnabled,
+            holdToPasteEnabled: holdToPasteEnabled,
+            repeatPasteWhileHolding: repeatPasteWhileHolding
+        )
+
+        let settingsPanel = settingsPanel ?? makeSettingsPanel()
+        if let settingsHostingController {
+            settingsHostingController.rootView = rootView
+        } else {
+            let hostingController = NSHostingController(rootView: rootView)
+            hostingController.sizingOptions = []
+            settingsPanel.contentViewController = hostingController
+            settingsHostingController = hostingController
+        }
+
+        let finalFrame = settingsFrame(beside: panel.frame)
+
+        // Start tucked behind the popup's left edge (or from wherever a hide left it).
+        if !settingsPanel.isVisible {
+            settingsPanel.setFrame(tuckedFrame(for: finalFrame), display: false)
+            settingsPanel.alphaValue = 0
+        }
+
+        // A child window follows the popup without the popup's own frame ever changing.
+        // Ordered below so the part still tucked in stays hidden behind the popup.
+        if settingsPanel.parent !== panel {
+            panel.addChildWindow(settingsPanel, ordered: .below)
+        }
+        settingsPanel.orderFront(nil)
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = ClipboardSidePanelMetrics.sidebarShowDuration
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            settingsPanel.animator().setFrame(finalFrame, display: true)
+            settingsPanel.animator().alphaValue = 1
+        }
+    }
+
+    private func tuckedFrame(for frame: NSRect) -> NSRect {
+        frame.offsetBy(dx: ClipboardSidePanelMetrics.sidebarSlideDistance, dy: 0)
+    }
+
+    private func hideSettingsPanel(animated: Bool) {
+        guard let settingsPanel, settingsPanel.isVisible else {
+            return
+        }
+
+        let detach = { [weak self, weak settingsPanel] in
+            guard let settingsPanel, self?.panelState.isShowingSettings != true else {
+                return
+            }
+
+            settingsPanel.parent?.removeChildWindow(settingsPanel)
+            settingsPanel.orderOut(nil)
+            settingsPanel.alphaValue = 1
+        }
+
+        guard animated else {
+            detach()
+            return
+        }
+
+        let targetFrame: NSRect
+        if let panel {
+            targetFrame = tuckedFrame(for: settingsFrame(beside: panel.frame))
+        } else {
+            targetFrame = tuckedFrame(for: settingsPanel.frame)
+        }
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = ClipboardSidePanelMetrics.sidebarHideDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            settingsPanel.animator().setFrame(targetFrame, display: true)
+            settingsPanel.animator().alphaValue = 0
+        } completionHandler: {
+            Task { @MainActor in
+                detach()
+            }
+        }
+    }
+
+    private func makeSettingsPanel() -> ClipboardHistorySidePanelWindow {
+        let settingsPanel = ClipboardHistorySidePanelWindow(
+            contentRect: NSRect(origin: .zero, size: settingsSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        configureFloating(settingsPanel)
+        self.settingsPanel = settingsPanel
+        return settingsPanel
+    }
+
+    private var settingsSize: NSSize {
+        NSSize(
+            width: ClipboardPanelLayout.settingsSidebarWidth,
+            height: ClipboardPanelLayout.mainSize.height
+        )
+    }
+
+    private func settingsFrame(beside panelFrame: NSRect) -> NSRect {
+        NSRect(
+            x: panelFrame.minX - ClipboardPanelLayout.sidebarSpacing - settingsSize.width,
+            y: panelFrame.maxY - settingsSize.height,
+            width: settingsSize.width,
+            height: settingsSize.height
+        )
+    }
+
+    private func isOwnWindow(_ window: NSWindow?) -> Bool {
+        guard let window else {
+            return false
+        }
+
+        return window === panel || window === settingsPanel
     }
 
     private func showPanel() {
@@ -148,6 +325,7 @@ final class ClipboardPanelController: NSObject {
             hostingController.rootView = rootView
         } else {
             let hostingController = NSHostingController(rootView: rootView)
+            hostingController.sizingOptions = []
             panel.contentViewController = hostingController
             self.hostingController = hostingController
         }
@@ -170,11 +348,17 @@ final class ClipboardPanelController: NSObject {
 
     private func makePanel() -> ClipboardHistorySidePanelWindow {
         let panel = ClipboardHistorySidePanelWindow(
-            contentRect: NSRect(origin: .zero, size: ClipboardSidePanelMetrics.size),
+            contentRect: NSRect(origin: .zero, size: ClipboardPanelLayout.mainSize),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
+        configureFloating(panel)
+        self.panel = panel
+        return panel
+    }
+
+    private func configureFloating(_ panel: ClipboardHistorySidePanelWindow) {
         panel.backgroundColor = .clear
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel.hasShadow = false
@@ -185,8 +369,7 @@ final class ClipboardPanelController: NSObject {
         panel.level = .floating
         panel.becomesKeyOnlyIfNeeded = false
         panel.worksWhenModal = true
-        self.panel = panel
-        return panel
+        panel.delegate = self
     }
 
     private func activate(_ panel: ClipboardHistorySidePanelWindow) {
@@ -224,7 +407,7 @@ final class ClipboardPanelController: NSObject {
 
     private func visibleFrame(on screen: NSScreen) -> NSRect {
         let visibleFrame = screen.visibleFrame
-        let size = ClipboardSidePanelMetrics.size
+        let size = ClipboardPanelLayout.mainSize
         let x = visibleFrame.maxX - size.width - ClipboardSidePanelMetrics.screenInset
         let y = visibleFrame.maxY - size.height - ClipboardSidePanelMetrics.screenInset
 
@@ -287,7 +470,7 @@ final class ClipboardPanelController: NSObject {
             return false
         }
 
-        return !panel.frame.contains(screenLocation(for: event))
+        return !containsInOwnWindows(screenLocation(for: event))
     }
 
     private func shouldHideForGlobalMouseEvent() -> Bool {
@@ -295,7 +478,19 @@ final class ClipboardPanelController: NSObject {
             return false
         }
 
-        return !panel.frame.contains(NSEvent.mouseLocation)
+        return !containsInOwnWindows(NSEvent.mouseLocation)
+    }
+
+    private func containsInOwnWindows(_ point: NSPoint) -> Bool {
+        if panel?.frame.contains(point) == true {
+            return true
+        }
+
+        guard let settingsPanel, settingsPanel.isVisible else {
+            return false
+        }
+
+        return settingsPanel.frame.contains(point)
     }
 
     private func screenLocation(for event: NSEvent) -> NSPoint {
@@ -319,7 +514,11 @@ final class ClipboardPanelController: NSObject {
 
         switch event.keyCode {
         case 53:
-            hidePanel()
+            if panelState.isShowingSettings {
+                panelState.isShowingSettings = false
+            } else {
+                hidePanel()
+            }
             return true
         case 125:
             switch panelState.selectedTab {
@@ -359,6 +558,24 @@ final class ClipboardPanelController: NSObject {
             return true
         default:
             return false
+        }
+    }
+}
+
+extension ClipboardPanelController: NSWindowDelegate {
+    func windowDidResignKey(_ notification: Notification) {
+        guard isOwnWindow(notification.object as? NSWindow) else {
+            return
+        }
+
+        // Key moving between the popup and its settings sidebar is not a focus loss.
+        // Check on the next turn, once AppKit has assigned the new key window.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isOwnWindow(NSApp.keyWindow) else {
+                return
+            }
+
+            self.panelState.isShowingSettings = false
         }
     }
 }
