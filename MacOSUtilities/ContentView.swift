@@ -13,6 +13,7 @@ struct ContentView: View {
     @Binding var maxHistoryLength: Int
     @Binding var hotKeyPresetRawValue: String
     @Binding var keepAwakeEnabled: Bool
+    @Binding var closedLidEnabled: Bool
     @Binding var holdToPasteEnabled: Bool
     @Binding var repeatPasteWhileHolding: Bool
 
@@ -77,6 +78,7 @@ struct ContentView: View {
                 maxHistoryLength: $maxHistoryLength,
                 hotKeyPresetRawValue: $hotKeyPresetRawValue,
                 keepAwakeEnabled: $keepAwakeEnabled,
+                closedLidEnabled: $closedLidEnabled,
                 holdToPasteEnabled: $holdToPasteEnabled,
                 repeatPasteWhileHolding: $repeatPasteWhileHolding,
                 clearAll: store.clear,
@@ -103,6 +105,7 @@ struct ContentView: View {
         maxHistoryLength: .constant(30),
         hotKeyPresetRawValue: .constant(HotKeyPreset.commandShiftC.rawValue),
         keepAwakeEnabled: .constant(false),
+        closedLidEnabled: .constant(false),
         holdToPasteEnabled: .constant(false),
         repeatPasteWhileHolding: .constant(false),
         showPanel: {},

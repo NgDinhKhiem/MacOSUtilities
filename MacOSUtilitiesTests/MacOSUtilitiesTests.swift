@@ -135,6 +135,170 @@ struct MacOSUtilitiesTests {
     }
 
     @MainActor
+    @Test func hiddenLongTermEntryPersistsAndNeverShowsValueAsTitle() {
+        let fileURL = temporaryLongTermStoreURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let store = LongTermClipboardStore(fileURL: fileURL)
+        let saved = store.save(makeEntry(text: "secret-api-key"), title: "")
+
+        #expect(saved.displayTitle == "secret-api-key")
+
+        store.setHidden(true, for: saved)
+
+        let reloadedStore = LongTermClipboardStore(fileURL: fileURL)
+        let hidden = reloadedStore.entries.first
+
+        #expect(hidden?.isHidden == true)
+        #expect(hidden?.displayTitle == LongTermClipboardEntry.hiddenPlaceholderTitle)
+        #expect(hidden?.entry.items == saved.entry.items)
+
+        if let hidden {
+            reloadedStore.updateTitle(for: hidden, title: "  Prod key  ")
+        }
+
+        #expect(reloadedStore.entries.first?.displayTitle == "Prod key")
+        #expect(reloadedStore.entries.first?.isHidden == true)
+    }
+
+    @Test func updateVersionComparisonTreatsMissingPartsAsZero() {
+        #expect(UpdateService.compareVersions("1.0", "1.0.0") == .orderedSame)
+        #expect(UpdateService.compareVersions("1.0.1", "1.0") == .orderedDescending)
+        #expect(UpdateService.compareVersions("1.2", "1.10") == .orderedAscending)
+        #expect(UpdateService.compareVersions("2.0", "1.9.9") == .orderedDescending)
+    }
+
+    @Test func updateParsesReleaseAssetsFromGitHub() throws {
+        let json = """
+        {
+          "tag_name": "v1.2.0",
+          "html_url": "https://github.com/NgDinhKhiem/MacOSUtilities/releases/tag/v1.2.0",
+          "assets": [
+            {"name": "MacOSUtilities-1.2.0.sha256", "browser_download_url": "https://github.com/NgDinhKhiem/MacOSUtilities/releases/download/v1.2.0/MacOSUtilities-1.2.0.sha256"},
+            {"name": "MacOSUtilities-1.2.0.dmg", "browser_download_url": "https://github.com/NgDinhKhiem/MacOSUtilities/releases/download/v1.2.0/MacOSUtilities-1.2.0.dmg"}
+          ]
+        }
+        """
+
+        let release = try UpdateService.parseRelease(Data(json.utf8))
+
+        #expect(release.version == "1.2.0")
+        #expect(release.dmgURL.lastPathComponent == "MacOSUtilities-1.2.0.dmg")
+        #expect(release.checksumURL?.lastPathComponent == "MacOSUtilities-1.2.0.sha256")
+    }
+
+    @Test func updateRejectsDownloadsHostedOutsideGitHub() {
+        let json = """
+        {
+          "tag_name": "v9.0",
+          "html_url": "https://github.com/NgDinhKhiem/MacOSUtilities/releases/tag/v9.0",
+          "assets": [
+            {"name": "MacOSUtilities-9.0.dmg", "browser_download_url": "http://evil.example.com/MacOSUtilities-9.0.dmg"}
+          ]
+        }
+        """
+
+        #expect(throws: UpdateError.self) {
+            try UpdateService.parseRelease(Data(json.utf8))
+        }
+    }
+
+    @Test func updateReadsShasumOutput() {
+        let hash = String(repeating: "aB", count: 32)
+
+        #expect(UpdateService.parseChecksum("\(hash)  /path/MacOSUtilities-1.0.dmg\n") == hash.lowercased())
+        #expect(UpdateService.parseChecksum("not-a-hash file") == nil)
+        #expect(UpdateService.parseChecksum("") == nil)
+    }
+
+    @Test func updateRefusesToReplaceDevelopmentBuilds() {
+        let url = URL(fileURLWithPath: "/Users/me/Library/Developer/Xcode/DerivedData/X/Build/Products/Debug/MacOSUtilities.app")
+
+        #expect(UpdateService.installBlocker(for: url) != nil)
+    }
+
+    @Test func maskedValueRevealsFirstThreeCharactersWithFixedMask() {
+        #expect(makeEntry(text: "secret-api-key").preview.maskedValue == "sec••••••••")
+        #expect(makeEntry(text: "a much longer secret value").preview.maskedValue == "a m••••••••")
+        // Short values reveal at most half, so the whole value never shows.
+        #expect(makeEntry(text: "abcd").preview.maskedValue == "ab••••••••")
+        #expect(makeEntry(text: "ab").preview.maskedValue == "a••••••••")
+        #expect(makeEntry(text: "x").preview.maskedValue == "••••••••")
+        #expect(ClipboardPreview.image(width: 10, height: 10).maskedValue == "••••••••")
+    }
+
+    @MainActor
+    @Test func resavingHiddenEntryKeepsItHidden() {
+        let fileURL = temporaryLongTermStoreURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let store = LongTermClipboardStore(fileURL: fileURL)
+        let entry = makeEntry(text: "secret")
+        let saved = store.save(entry, title: "Token")
+        store.setHidden(true, for: saved)
+
+        store.save(entry, title: "Token again")
+
+        #expect(store.entries.count == 1)
+        #expect(store.entries.first?.isHidden == true)
+    }
+
+    @Test func longTermEntryDecodesFilesWrittenBeforeHidingExisted() throws {
+        let original = LongTermClipboardEntry(title: "Old", entry: makeEntry(text: "value"))
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var json = try #require(
+            JSONSerialization.jsonObject(with: encoder.encode(original)) as? [String: Any]
+        )
+        json.removeValue(forKey: "isHidden")
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(
+            LongTermClipboardEntry.self,
+            from: JSONSerialization.data(withJSONObject: json)
+        )
+
+        #expect(decoded.isHidden == false)
+        #expect(decoded.title == "Old")
+    }
+
+    @MainActor
+    @Test func pastePickerHidesThumbnailAndTitleOfHiddenSavedEntry() {
+        let state = ClipboardPastePickerState()
+        let hidden = LongTermClipboardEntry(
+            title: "",
+            entry: makeEntry(text: "secret value"),
+            isHidden: true
+        )
+
+        state.show(recent: [], saved: [hidden])
+
+        #expect(state.selectedTab == .saved)
+        #expect(state.selectedCandidate?.isHidden == true)
+        #expect(state.selectedCandidate?.title == LongTermClipboardEntry.hiddenPlaceholderTitle)
+        #expect(state.selectedCandidate?.thumbnailImage == nil)
+        #expect(state.selectedCandidate?.items == hidden.entry.items)
+    }
+
+    @MainActor
+    @Test func pastePickerStartsEachShowAtFirstItemWithNewSession() {
+        let state = ClipboardPastePickerState()
+        let entries = [makeEntry(text: "a"), makeEntry(text: "b"), makeEntry(text: "c")]
+
+        state.show(recent: entries, saved: [])
+        let firstSession = state.sessionID
+        state.moveSelection(by: 2)
+        #expect(state.selectedCandidate?.title == "c")
+
+        state.hide()
+        state.show(recent: entries, saved: [])
+
+        #expect(state.sessionID != firstSession)
+        #expect(state.selectedCandidate?.title == "a")
+    }
+
+    @MainActor
     @Test func longTermMovePersistsManualOrder() {
         let fileURL = temporaryLongTermStoreURL()
         defer { try? FileManager.default.removeItem(at: fileURL) }

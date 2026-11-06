@@ -25,6 +25,7 @@ final class ClipboardAppController: ObservableObject {
         maxHistoryLength: Binding<Int>,
         hotKeyPresetRawValue: Binding<String>,
         keepAwakeEnabled: Binding<Bool>,
+        closedLidEnabled: Binding<Bool>,
         holdToPasteEnabled: Binding<Bool>,
         repeatPasteWhileHolding: Binding<Bool>
     ) {
@@ -44,6 +45,7 @@ final class ClipboardAppController: ObservableObject {
             maxHistoryLength: maxHistoryLength,
             hotKeyPresetRawValue: hotKeyPresetRawValue,
             keepAwakeEnabled: keepAwakeEnabled,
+            closedLidEnabled: closedLidEnabled,
             holdToPasteEnabled: holdToPasteEnabled,
             repeatPasteWhileHolding: repeatPasteWhileHolding
         ) { [weak self] entry in

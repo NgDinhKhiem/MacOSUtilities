@@ -40,7 +40,8 @@ final class LongTermClipboardStore: ObservableObject {
                 id: existingID,
                 title: savedEntry.title,
                 savedAt: savedAt,
-                entry: entry
+                entry: entry,
+                isHidden: entries[existingIndex].isHidden
             )
             entries.remove(at: existingIndex)
             entries.insert(updatedEntry, at: 0)
@@ -61,6 +62,16 @@ final class LongTermClipboardStore: ObservableObject {
         }
 
         entries[index].title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        persist()
+    }
+
+    func setHidden(_ isHidden: Bool, for entry: LongTermClipboardEntry) {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }),
+              entries[index].isHidden != isHidden else {
+            return
+        }
+
+        entries[index].isHidden = isHidden
         persist()
     }
 

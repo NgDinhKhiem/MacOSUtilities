@@ -97,6 +97,14 @@ final class ClipboardRuntime: ObservableObject {
         }
     }
 
+    var closedLidBinding: Binding<Bool> {
+        Binding {
+            self.lidSleepOverrideService.isActive
+        } set: { isEnabled in
+            self.setClosedLidEnabled(isEnabled)
+        }
+    }
+
     var holdToPasteBinding: Binding<Bool> {
         Binding {
             self.holdToPasteEnabled
@@ -121,7 +129,7 @@ final class ClipboardRuntime: ObservableObject {
         isStarted = true
         store.updateMaxHistoryLength(maxHistoryLength)
         loginItemService.refresh()
-        setKeepAwakeEnabled(keepAwakeEnabled, enablesClosedLidMode: false)
+        setKeepAwakeEnabled(keepAwakeEnabled)
         appController.configure(
             store: store,
             longTermStore: longTermStore,
@@ -132,12 +140,14 @@ final class ClipboardRuntime: ObservableObject {
             maxHistoryLength: maxHistoryLengthBinding,
             hotKeyPresetRawValue: hotKeyPresetBinding,
             keepAwakeEnabled: keepAwakeBinding,
+            closedLidEnabled: closedLidBinding,
             holdToPasteEnabled: holdToPasteBinding,
             repeatPasteWhileHolding: repeatPasteWhileHoldingBinding
         )
         setRepeatPasteWhileHolding(repeatPasteWhileHolding)
         setHoldToPasteEnabled(holdToPasteEnabled)
         registerCaptureHotKey()
+        UpdateService.shared.checkForUpdates(userInitiated: false)
     }
 
     func showPanel() {
@@ -176,17 +186,41 @@ final class ClipboardRuntime: ObservableObject {
         appController.updateHotKey(rawValue: preset.rawValue)
     }
 
-    func setKeepAwakeEnabled(_ enabled: Bool, enablesClosedLidMode: Bool = true) {
+    /// Keep Mac Awake. Turning it off also turns off closed-lid mode, which depends on it.
+    func setKeepAwakeEnabled(_ enabled: Bool) {
         let isEnabled = enabled && keepAwakeService.start()
         if !isEnabled {
             keepAwakeService.stop()
             lidSleepOverrideService.disable()
-        } else if enablesClosedLidMode {
-            lidSleepOverrideService.enable()
         }
 
         keepAwakeEnabled = isEnabled
         UserDefaults.standard.set(isEnabled, forKey: AppPreferenceKeys.keepAwakeEnabled)
+    }
+
+    /// Stay awake with the lid closed. Turning it on also turns on Keep Mac Awake.
+    /// Turning it off leaves Keep Mac Awake as it is.
+    func setClosedLidEnabled(_ enabled: Bool) {
+        guard enabled else {
+            lidSleepOverrideService.disable()
+            return
+        }
+
+        let wasKeepAwakeEnabled = keepAwakeEnabled
+        if !wasKeepAwakeEnabled {
+            setKeepAwakeEnabled(true)
+        }
+
+        guard keepAwakeEnabled else {
+            return
+        }
+
+        lidSleepOverrideService.enable()
+
+        // Cancelled or not on power: undo the Keep Mac Awake we switched on for it.
+        if !lidSleepOverrideService.isActive && !wasKeepAwakeEnabled {
+            setKeepAwakeEnabled(false)
+        }
     }
 
     func setHoldToPasteEnabled(_ enabled: Bool) {
