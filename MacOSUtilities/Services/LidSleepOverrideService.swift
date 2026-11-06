@@ -12,7 +12,13 @@ final class LidSleepOverrideService: ObservableObject {
     private var sentinelURL: URL?
 
     func enable() {
-        guard !isActive, keepAliveProcess == nil else {
+        guard !isActive else {
+            return
+        }
+
+        // The previous watchdog restores sleep within ~2s of being turned off.
+        guard keepAliveProcess == nil else {
+            statusMessage = "Closed-lid mode is still turning off. Try again in a moment."
             return
         }
 

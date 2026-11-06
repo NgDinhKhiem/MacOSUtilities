@@ -139,20 +139,54 @@ extension ClipboardHistoryEntry {
 }
 
 struct LongTermClipboardEntry: Identifiable, Hashable, Codable {
+    static let hiddenPlaceholderTitle = "Hidden Item"
+
     let id: UUID
     var title: String
     let savedAt: Date
     let entry: ClipboardHistoryEntry
+    /// When true, the value is never shown in the UI; only the title (or a placeholder) is.
+    var isHidden: Bool
 
-    init(id: UUID = UUID(), title: String, savedAt: Date = Date(), entry: ClipboardHistoryEntry) {
+    init(
+        id: UUID = UUID(),
+        title: String,
+        savedAt: Date = Date(),
+        entry: ClipboardHistoryEntry,
+        isHidden: Bool = false
+    ) {
         self.id = id
         self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.savedAt = savedAt
         self.entry = entry
+        self.isHidden = isHidden
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case savedAt
+        case entry
+        case isHidden
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        savedAt = try container.decode(Date.self, forKey: .savedAt)
+        entry = try container.decode(ClipboardHistoryEntry.self, forKey: .entry)
+        // Files written before hiding existed have no key.
+        isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+    }
+
+    /// Never falls back to the value's own text when hidden.
     var displayTitle: String {
-        title.isEmpty ? entry.preview.title : title
+        if !title.isEmpty {
+            return title
+        }
+
+        return isHidden ? Self.hiddenPlaceholderTitle : entry.preview.title
     }
 
     var hasCustomTitle: Bool {
@@ -227,6 +261,26 @@ enum ClipboardPreview: Hashable {
         case .unknown:
             return "clipboard"
         }
+    }
+
+    /// Masked value for hidden items: the first few characters, then a fixed-length mask.
+    /// The mask length never changes, so it does not reveal how long the value is.
+    /// Short values reveal at most half their characters.
+    var maskedValue: String {
+        let mask = String(repeating: "•", count: 8)
+        let source: String
+
+        switch self {
+        case .text, .url:
+            source = title
+        case .fileURLs(let paths) where paths.count == 1:
+            source = title
+        default:
+            return mask
+        }
+
+        let revealCount = min(3, source.count / 2)
+        return String(source.prefix(revealCount)) + mask
     }
 
     var typeLabel: String {

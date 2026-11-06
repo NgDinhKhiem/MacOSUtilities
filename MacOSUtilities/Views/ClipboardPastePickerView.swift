@@ -40,26 +40,28 @@ struct ClipboardPastePickerView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(state.visibleCandidates.indices, id: \.self) { index in
-                                let candidate = state.visibleCandidates[index]
+                            // Identity must be the candidate, not its index: index identity lets
+                            // lazy rows carry stale highlight state across tabs and sessions.
+                            ForEach(state.visibleCandidates) { candidate in
                                 ClipboardPastePickerRow(
                                     candidate: candidate,
                                     isSelected: state.selectedCandidateID == candidate.id
                                 )
-                                .id(candidate.id)
                             }
                         }
                         .padding(8)
                     }
+                    // Fresh scroll view per tab and per show; nothing is recycled from before.
+                    .id("\(state.sessionID.uuidString)-\(state.selectedTab.title)")
                     .glassSurface(material: .ultraThinMaterial)
                     .onChange(of: state.selectedCandidateID) { _, selectedID in
                         guard let selectedID else {
                             return
                         }
 
-                        withAnimation(.easeOut(duration: 0.12)) {
-                            proxy.scrollTo(selectedID, anchor: .center)
-                        }
+                        // Instant, minimal scroll: animating it while keys repeat left rows
+                        // mid-transition when the lazy stack recycled them.
+                        proxy.scrollTo(selectedID)
                     }
                 }
             }
@@ -132,6 +134,18 @@ private struct ClipboardPastePickerRow: View {
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            if candidate.isHidden {
+                Label("Hidden", systemImage: "eye.slash.fill")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .textCase(.uppercase)
+                    .foregroundStyle(isSelected ? Color.white : Color.purple)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.purple.opacity(isSelected ? 0.45 : 0.18)))
+                    .overlay(Capsule().strokeBorder(Color.purple.opacity(0.45), lineWidth: 0.6))
+                    .fixedSize()
+            }
         }
         .padding(.horizontal, 10)
         .frame(height: 48)
@@ -146,12 +160,26 @@ private struct ClipboardPastePickerRow: View {
                 }
         }
         .shadow(color: isSelected ? candidate.source.tint.opacity(0.24) : .clear, radius: 8, x: 0, y: 3)
-        .animation(.easeOut(duration: 0.12), value: isSelected)
+        // No implicit highlight animation: the selected row must be exact on every frame.
+        .transaction { $0.animation = nil }
     }
 
     @ViewBuilder
     private var previewIcon: some View {
-        if let image = candidate.thumbnailImage {
+        if candidate.isHidden {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(
+                    LinearGradient(
+                        colors: [Color.purple.opacity(0.55), Color.indigo.opacity(0.35)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+        } else if let image = candidate.thumbnailImage {
             Image(nsImage: image)
                 .resizable()
                 .scaledToFill()

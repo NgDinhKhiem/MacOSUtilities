@@ -33,6 +33,7 @@ struct ClipboardPastePickerCandidate: Identifiable {
     let preview: ClipboardPreview
     let thumbnailImage: NSImage?
     let items: [ClipboardStoredItem]
+    let isHidden: Bool
 
     init(entry: ClipboardHistoryEntry) {
         id = "recent-\(entry.id.uuidString)"
@@ -41,6 +42,7 @@ struct ClipboardPastePickerCandidate: Identifiable {
         preview = entry.preview
         thumbnailImage = entry.thumbnailImage
         items = entry.items
+        isHidden = false
     }
 
     init(entry: LongTermClipboardEntry) {
@@ -48,8 +50,10 @@ struct ClipboardPastePickerCandidate: Identifiable {
         source = .saved
         title = entry.displayTitle
         preview = entry.entry.preview
-        thumbnailImage = entry.entry.thumbnailImage
+        // Never decode or show the image of a hidden value.
+        thumbnailImage = entry.isHidden ? nil : entry.entry.thumbnailImage
         items = entry.entry.items
+        isHidden = entry.isHidden
     }
 }
 
@@ -59,6 +63,8 @@ final class ClipboardPastePickerState: ObservableObject {
     @Published private(set) var savedCandidates: [ClipboardPastePickerCandidate] = []
     @Published private(set) var selectedTab: ClipboardPastePickerSource = .recent
     @Published private(set) var selectedCandidateID: ClipboardPastePickerCandidate.ID?
+    /// Changes on every show so the list is rebuilt fresh: no recycled rows or stale scroll offset.
+    @Published private(set) var sessionID = UUID()
 
     var candidates: [ClipboardPastePickerCandidate] {
         recentCandidates + savedCandidates
@@ -78,6 +84,7 @@ final class ClipboardPastePickerState: ObservableObject {
     }
 
     func show(recent: [ClipboardHistoryEntry], saved: [LongTermClipboardEntry]) {
+        sessionID = UUID()
         recentCandidates = recent.map(ClipboardPastePickerCandidate.init(entry:))
         savedCandidates = saved.map(ClipboardPastePickerCandidate.init(entry:))
         selectedTab = recentCandidates.isEmpty ? .saved : .recent
@@ -179,6 +186,10 @@ final class ClipboardPastePickerController {
         let screen = activeScreen()
         let frame = centeredFrame(on: screen)
         panel.setFrame(frame, display: false)
+
+        // Render the new state before showing, so the previous session's frame never flashes.
+        hostingController?.view.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
         panel.orderFrontRegardless()
     }
 
