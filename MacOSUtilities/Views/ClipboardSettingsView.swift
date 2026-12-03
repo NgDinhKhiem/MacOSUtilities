@@ -52,17 +52,13 @@ struct ClipboardSettingsView: View {
                 toggleRow("Open at Login", systemImage: "power", isOn: openAtLogin)
 
                 toggleRow("Keep Mac Awake", systemImage: "cup.and.saucer.fill", isOn: $keepAwakeEnabled)
-                    .disabled(keepAwakeService.isLowPowerModeEnabled)
 
                 toggleRow("Stay Awake with Lid Closed", systemImage: "laptopcomputer", isOn: $closedLidEnabled)
-                    .disabled(keepAwakeService.isLowPowerModeEnabled)
                     .padding(.leading, 18)
 
-                if keepAwakeService.isLowPowerModeEnabled {
-                    statusText("Unavailable while Low Power Mode is on", color: .secondary)
-                } else if !lidSleepOverrideService.isActive {
+                if !lidSleepOverrideService.isActive {
                     statusText(
-                        "Needs power connected. Asks for your admin password each time.",
+                        "Lid mode needs power connected. Asks for your admin password each time.",
                         color: .secondary
                     )
                 }

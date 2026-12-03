@@ -7,7 +7,7 @@ import Foundation
 final class HoldToPasteService: ObservableObject {
     @Published private(set) var statusMessage: String?
 
-    private let eventTap = HoldToPasteEventTap()
+    private let eventTap = HoldToPasteHotKeyMonitor()
     private var presentPicker: (() -> Void)?
     private var dismissPicker: (() -> Void)?
     private var moveSelection: ((Int) -> Void)?
@@ -85,13 +85,14 @@ final class HoldToPasteService: ObservableObject {
             return false
         }
 
-        guard ensureInputMonitoringPermission() else {
-            statusMessage = "Allow Input Monitoring to detect held Command-Shift-V."
-            return false
+        // The tap needs Input Monitoring. Ask once, but don't block: hotkeys work without it.
+        if !CGPreflightListenEventAccess(), !didRequestInputMonitoringPermission {
+            didRequestInputMonitoringPermission = true
+            CGRequestListenEventAccess()
         }
 
         guard eventTap.start() else {
-            statusMessage = "Command-Shift-V hold detection could not start."
+            statusMessage = "Command-Shift-V is in use by another app."
             return false
         }
 
@@ -153,18 +154,6 @@ final class HoldToPasteService: ObservableObject {
         return false
     }
 
-    private func ensureInputMonitoringPermission() -> Bool {
-        guard CGPreflightListenEventAccess() else {
-            if !didRequestInputMonitoringPermission {
-                didRequestInputMonitoringPermission = true
-                CGRequestListenEventAccess()
-            }
-            return false
-        }
-
-        return true
-    }
-
     private func sendCommandV(
         to targetApplication: NSRunningApplication?,
         cancelsWhenHoldEnds: Bool = false
@@ -206,7 +195,7 @@ final class HoldToPasteService: ObservableObject {
                 event?.flags = flags
                 event?.setIntegerValueField(
                     .eventSourceUserData,
-                    value: HoldToPasteEventTap.syntheticEventMarker
+                    value: HoldToPasteHotKeyMonitor.syntheticEventMarker
                 )
                 event?.post(tap: .cghidEventTap)
             }
@@ -226,9 +215,15 @@ final class HoldToPasteService: ObservableObject {
     }
 }
 
-private final class HoldToPasteEventTap {
-    static let syntheticEventMarker: Int64 = 1_297_036_624
 
+/// Detects holding Command-Shift-V, with two input paths.
+///
+/// An event tap is the primary path: it swallows the keys, so the picker's arrow keys never
+/// clash with other apps' Command-Shift-Arrow shortcuts. Taps go blind while a password field is
+/// focused (Secure Event Input), so Command-Shift-V is also a system hotkey, which still delivers
+/// press and release there. Navigation hotkeys are registered only while the picker is open and
+/// the tap can't see keys.
+final class HoldToPasteHotKeyMonitor {
     var onHoldBegan: (() -> Void)?
     var onMoveSelection: ((Int) -> Void)?
     var onMoveTab: ((Int) -> Void)?
@@ -239,10 +234,43 @@ private final class HoldToPasteEventTap {
 
     private(set) var isRunning = false
     var repeatsWhileHeld = false
+
+    private enum Key: UInt32, CaseIterable {
+        case paste = 40
+        case up
+        case down
+        case left
+        case right
+        case escape
+
+        static let navigation: [Key] = [.up, .down, .left, .right, .escape]
+
+        var keyCode: UInt32 {
+            switch self {
+            case .paste: return UInt32(kVK_ANSI_V)
+            case .up: return UInt32(kVK_UpArrow)
+            case .down: return UInt32(kVK_DownArrow)
+            case .left: return UInt32(kVK_LeftArrow)
+            case .right: return UInt32(kVK_RightArrow)
+            case .escape: return UInt32(kVK_Escape)
+            }
+        }
+    }
+
+    static let syntheticEventMarker: Int64 = 1_297_036_624
+    private static let signature: OSType = 0x4D43_4850 // "MCHP"
+    private static let holdDelay: TimeInterval = 0.35
+    private static let pollInterval: TimeInterval = 0.03
+
+    private var eventHandlerRef: EventHandlerRef?
+    private var hotKeyRefs: [Key: EventHotKeyRef] = [:]
     private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    private var eventTapSource: CFRunLoopSource?
     private var holdWorkItem: DispatchWorkItem?
     private var repeatWorkItem: DispatchWorkItem?
+    private var pollTimer: Timer?
+    private var releasedSampleCount = 0
+    private var isPollingReliable = false
     private var isTrackingCommandShiftV = false
     private var isPickerVisible = false
     private var suppressNextVKeyUp = false
@@ -254,146 +282,81 @@ private final class HoldToPasteEventTap {
             return true
         }
 
-        let eventMask = (CGEventMask(1) << CGEventType.keyDown.rawValue)
-            | (CGEventMask(1) << CGEventType.keyUp.rawValue)
-            | (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
-
-        guard let eventTap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: eventMask,
-            callback: { _, type, event, userInfo in
-                guard let userInfo else {
-                    return nil
-                }
-
-                let observer = Unmanaged<HoldToPasteEventTap>
-                    .fromOpaque(userInfo)
-                    .takeUnretainedValue()
-                return observer.handle(type: type, event: event)
-            },
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else {
+        guard installEventHandler() else {
             return false
         }
 
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: eventTap, enable: true)
+        guard register(.paste) else {
+            // Another app owns Command-Shift-V.
+            removeEventHandler()
+            return false
+        }
 
-        self.eventTap = eventTap
-        runLoopSource = source
+        // Optional: without Input Monitoring the hotkeys alone still work.
+        startEventTap()
         isRunning = true
         return true
     }
 
     func stop() {
         resetTracking(suppressVKeyUp: false)
-
-        if let runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-            self.runLoopSource = nil
-        }
-
-        if let eventTap {
-            CFMachPortInvalidate(eventTap)
-            self.eventTap = nil
-        }
-
+        stopEventTap()
+        unregisterAll()
+        removeEventHandler()
         isRunning = false
     }
 
-    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let eventTap {
-                CGEvent.tapEnable(tap: eventTap, enable: true)
-            }
-            return Unmanaged.passUnretained(event)
-        }
+    // MARK: - Hotkey events
 
-        guard event.getIntegerValueField(.eventSourceUserData) != Self.syntheticEventMarker else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
-
-        if type == .keyDown, keyCode == CGKeyCode(kVK_ANSI_V), isEligibleCommandShiftV(event) {
-            beginTracking()
-            return nil
-        }
-
-        if type == .keyUp, keyCode == CGKeyCode(kVK_ANSI_V) {
-            if isTrackingCommandShiftV {
-                finishTracking()
-                return nil
+    private func handle(key: Key, isPressed: Bool) {
+        switch key {
+        case .paste:
+            isPressed ? handlePastePressed() : handlePasteReleased()
+        case .up, .down, .left, .right, .escape:
+            guard isPressed, isPickerVisible else {
+                return
             }
 
-            if suppressNextVKeyUp {
-                suppressNextVKeyUp = false
-                return nil
+            switch key {
+            case .up: onMoveSelection?(-1)
+            case .down: onMoveSelection?(1)
+            case .left: onMoveTab?(-1)
+            case .right: onMoveTab?(1)
+            case .escape: cancelTracking()
+            case .paste: break
             }
-        }
-
-        if type == .flagsChanged,
-           isTrackingCommandShiftV,
-           !isEligibleCommandShiftV(event) {
-            finishTracking(suppressVKeyUp: true)
-            return Unmanaged.passUnretained(event)
-        }
-
-        guard isPickerVisible else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        switch keyCode {
-        case CGKeyCode(kVK_UpArrow):
-            if type == .keyDown {
-                onMoveSelection?(-1)
-            }
-            return nil
-        case CGKeyCode(kVK_DownArrow):
-            if type == .keyDown {
-                onMoveSelection?(1)
-            }
-            return nil
-        case CGKeyCode(kVK_LeftArrow):
-            if type == .keyDown {
-                onMoveTab?(-1)
-            }
-            return nil
-        case CGKeyCode(kVK_RightArrow):
-            if type == .keyDown {
-                onMoveTab?(1)
-            }
-            return nil
-        case CGKeyCode(kVK_Escape):
-            if type == .keyDown {
-                cancelTracking()
-            }
-            return nil
-        default:
-            return Unmanaged.passUnretained(event)
         }
     }
 
-    private func isEligibleCommandShiftV(_ event: CGEvent) -> Bool {
-        let flags = event.flags
-        return flags.contains(.maskCommand)
-            && flags.contains(.maskShift)
-            && !flags.contains(.maskControl)
-            && !flags.contains(.maskAlternate)
-            && !flags.contains(.maskSecondaryFn)
-    }
-
-    private func beginTracking() {
+    private func handlePastePressed() {
+        // Hotkeys can repeat while held; one hold is one gesture.
         guard !isTrackingCommandShiftV else {
             return
         }
 
+        suppressNextVKeyUp = false
+        beginTracking()
+    }
+
+    private func handlePasteReleased() {
+        if isTrackingCommandShiftV {
+            finishTracking()
+        } else if suppressNextVKeyUp {
+            suppressNextVKeyUp = false
+        }
+    }
+
+    // MARK: - Hold tracking
+
+    private func beginTracking() {
         isTrackingCommandShiftV = true
         isPickerVisible = false
         targetApplication = NSWorkspace.shared.frontmostApplication
+
+        // V is physically down right now. If polling can't see that, it is blind in this
+        // context, so rely on the hotkey's own key-up instead of polling.
+        isPollingReliable = CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_ANSI_V))
+        startPollingIfNeeded()
 
         let workItem = DispatchWorkItem { [weak self] in
             guard let self, self.isTrackingCommandShiftV else {
@@ -402,11 +365,12 @@ private final class HoldToPasteEventTap {
 
             self.isPickerVisible = true
             self.didRepeatPaste = false
+            self.registerFallbackNavigationIfNeeded()
             self.onHoldBegan?()
             self.scheduleRepeatPaste()
         }
         holdWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdDelay, execute: workItem)
     }
 
     private func finishTracking(suppressVKeyUp: Bool = false) {
@@ -432,11 +396,50 @@ private final class HoldToPasteEventTap {
         holdWorkItem = nil
         repeatWorkItem?.cancel()
         repeatWorkItem = nil
+        pollTimer?.invalidate()
+        pollTimer = nil
+        releasedSampleCount = 0
+        isPollingReliable = false
+        Key.navigation.forEach(unregister)
         isTrackingCommandShiftV = false
         isPickerVisible = false
         self.suppressNextVKeyUp = suppressVKeyUp
         didRepeatPaste = false
         targetApplication = nil
+    }
+
+    /// Safety net for a lost key-up, and for Command or Shift being released before V.
+    private func startPollingIfNeeded() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        releasedSampleCount = 0
+
+        guard isPollingReliable else {
+            return
+        }
+
+        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
+            self?.pollHeldKeys()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+    }
+
+    private func pollHeldKeys() {
+        guard isTrackingCommandShiftV else {
+            return
+        }
+
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        let isHeld = CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_ANSI_V))
+            && flags.contains(.maskCommand)
+            && flags.contains(.maskShift)
+
+        // Two samples in a row, so one stale reading cannot end the hold.
+        releasedSampleCount = isHeld ? 0 : releasedSampleCount + 1
+        if releasedSampleCount >= 2 {
+            finishTracking(suppressVKeyUp: true)
+        }
     }
 
     private func scheduleRepeatPaste(after delay: TimeInterval = 0.45) {
@@ -459,5 +462,231 @@ private final class HoldToPasteEventTap {
 
         repeatWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    // MARK: - Event tap (primary path)
+
+    /// The tap swallows the arrow and Escape keys outright, so they never reach other apps and
+    /// cannot clash with their Command-Shift-Arrow shortcuts. Hotkeys can't swallow, only compete,
+    /// so they are registered only where the tap can't see keys (see below).
+    private func startEventTap() {
+        guard eventTap == nil else {
+            return
+        }
+
+        let eventMask = (CGEventMask(1) << CGEventType.keyDown.rawValue)
+            | (CGEventMask(1) << CGEventType.keyUp.rawValue)
+            | (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
+
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: eventMask,
+            callback: { _, type, event, userInfo in
+                guard let userInfo else {
+                    return nil
+                }
+
+                let monitor = Unmanaged<HoldToPasteHotKeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+                return monitor.handleTap(type: type, event: event)
+            },
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else {
+            return
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        eventTap = tap
+        eventTapSource = source
+    }
+
+    private func stopEventTap() {
+        if let eventTapSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), eventTapSource, .commonModes)
+            self.eventTapSource = nil
+        }
+
+        if let eventTap {
+            CFMachPortInvalidate(eventTap)
+            self.eventTap = nil
+        }
+    }
+
+    private func handleTap(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let eventTap {
+                CGEvent.tapEnable(tap: eventTap, enable: true)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        guard event.getIntegerValueField(.eventSourceUserData) != Self.syntheticEventMarker else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+
+        if type == .keyDown, keyCode == CGKeyCode(kVK_ANSI_V), isEligibleCommandShiftV(event) {
+            handlePastePressed()
+            return nil
+        }
+
+        if type == .keyUp, keyCode == CGKeyCode(kVK_ANSI_V) {
+            if isTrackingCommandShiftV {
+                handlePasteReleased()
+                return nil
+            }
+
+            if suppressNextVKeyUp {
+                suppressNextVKeyUp = false
+                return nil
+            }
+        }
+
+        if type == .flagsChanged,
+           isTrackingCommandShiftV,
+           !isEligibleCommandShiftV(event) {
+            finishTracking(suppressVKeyUp: true)
+            return Unmanaged.passUnretained(event)
+        }
+
+        guard isPickerVisible else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let key: Key
+        switch keyCode {
+        case CGKeyCode(kVK_UpArrow): key = .up
+        case CGKeyCode(kVK_DownArrow): key = .down
+        case CGKeyCode(kVK_LeftArrow): key = .left
+        case CGKeyCode(kVK_RightArrow): key = .right
+        case CGKeyCode(kVK_Escape): key = .escape
+        default:
+            return Unmanaged.passUnretained(event)
+        }
+
+        if type == .keyDown {
+            handle(key: key, isPressed: true)
+        }
+        return nil
+    }
+
+    private func isEligibleCommandShiftV(_ event: CGEvent) -> Bool {
+        let flags = event.flags
+        return flags.contains(.maskCommand)
+            && flags.contains(.maskShift)
+            && !flags.contains(.maskControl)
+            && !flags.contains(.maskAlternate)
+            && !flags.contains(.maskSecondaryFn)
+    }
+
+    /// Hotkey fallback for the keys, only when the tap can't do the job: Secure Event Input
+    /// (a password field is focused) blinds it, and without Input Monitoring there is no tap.
+    private func registerFallbackNavigationIfNeeded() {
+        guard eventTap == nil || IsSecureEventInputEnabled() else {
+            return
+        }
+
+        Key.navigation.forEach { _ = register($0) }
+    }
+
+    // MARK: - Carbon registration
+
+    private func installEventHandler() -> Bool {
+        guard eventHandlerRef == nil else {
+            return true
+        }
+
+        var eventTypes = [
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))
+        ]
+
+        let status = InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, event, userData in
+                guard let event, let userData else {
+                    return OSStatus(eventNotHandledErr)
+                }
+
+                var hotKeyID = EventHotKeyID()
+                let parameterStatus = GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &hotKeyID
+                )
+
+                guard parameterStatus == noErr,
+                      hotKeyID.signature == HoldToPasteHotKeyMonitor.signature,
+                      let key = Key(rawValue: hotKeyID.id) else {
+                    return OSStatus(eventNotHandledErr)
+                }
+
+                let monitor = Unmanaged<HoldToPasteHotKeyMonitor>.fromOpaque(userData).takeUnretainedValue()
+                monitor.handle(key: key, isPressed: GetEventKind(event) == UInt32(kEventHotKeyPressed))
+                return noErr
+            },
+            eventTypes.count,
+            &eventTypes,
+            Unmanaged.passUnretained(self).toOpaque(),
+            &eventHandlerRef
+        )
+
+        if status != noErr {
+            NSLog("Unable to install hold-to-paste hotkey handler. OSStatus: %d", status)
+            eventHandlerRef = nil
+            return false
+        }
+
+        return true
+    }
+
+    private func removeEventHandler() {
+        if let eventHandlerRef {
+            RemoveEventHandler(eventHandlerRef)
+            self.eventHandlerRef = nil
+        }
+    }
+
+    @discardableResult
+    private func register(_ key: Key) -> Bool {
+        guard hotKeyRefs[key] == nil else {
+            return true
+        }
+
+        var hotKeyRef: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            key.keyCode,
+            UInt32(cmdKey) | UInt32(shiftKey),
+            EventHotKeyID(signature: Self.signature, id: key.rawValue),
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+
+        guard status == noErr, let hotKeyRef else {
+            NSLog("Unable to register hold-to-paste hotkey %d. OSStatus: %d", key.rawValue, status)
+            return false
+        }
+
+        hotKeyRefs[key] = hotKeyRef
+        return true
+    }
+
+    private func unregister(_ key: Key) {
+        if let hotKeyRef = hotKeyRefs.removeValue(forKey: key) {
+            UnregisterEventHotKey(hotKeyRef)
+        }
+    }
+
+    private func unregisterAll() {
+        Key.allCases.forEach(unregister)
     }
 }

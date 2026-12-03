@@ -52,9 +52,6 @@ final class ClipboardRuntime: ObservableObject {
         self.keepAwakeEnabled = UserDefaults.standard.bool(forKey: AppPreferenceKeys.keepAwakeEnabled)
         self.holdToPasteEnabled = UserDefaults.standard.bool(forKey: AppPreferenceKeys.holdToPasteEnabled)
         self.repeatPasteWhileHolding = UserDefaults.standard.bool(forKey: AppPreferenceKeys.repeatPasteWhileHolding)
-        self.keepAwakeService.onLowPowerModeEnabled = { [weak self] in
-            self?.setKeepAwakeEnabled(false)
-        }
 
         Task { @MainActor in
             start()

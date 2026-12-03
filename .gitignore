@@ -25,3 +25,4 @@ github-token.txt
 .env.example
 /docs
 /scripts
+/.remember
