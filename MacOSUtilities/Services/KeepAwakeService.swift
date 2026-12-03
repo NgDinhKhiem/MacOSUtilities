@@ -16,67 +16,21 @@ private struct SystemKeepAwakeAssertionManager: KeepAwakeAssertionManaging {
     }
 }
 
-protocol PowerModeProviding {
-    var isLowPowerModeEnabled: Bool { get }
-}
-
-private struct SystemPowerModeProvider: PowerModeProviding {
-    var isLowPowerModeEnabled: Bool {
-        ProcessInfo.processInfo.isLowPowerModeEnabled
-    }
-}
-
+/// Keeps the Mac awake with power assertions. They work on battery and in Low Power Mode,
+/// so neither blocks it.
 @MainActor
 final class KeepAwakeService: ObservableObject {
     @Published private(set) var isActive = false
-    @Published private(set) var isLowPowerModeEnabled: Bool
-
-    var onLowPowerModeEnabled: (() -> Void)?
-
     private let assertionManager: any KeepAwakeAssertionManaging
-    private let powerModeProvider: any PowerModeProviding
     private var systemSleepAssertionID: IOPMAssertionID?
     private var displaySleepAssertionID: IOPMAssertionID?
-    private var powerStateObserver: NSObjectProtocol?
 
-    init(
-        assertionManager: any KeepAwakeAssertionManaging = SystemKeepAwakeAssertionManager(),
-        powerModeProvider: any PowerModeProviding = SystemPowerModeProvider(),
-        observesPowerStateChanges: Bool = true
-    ) {
+    init(assertionManager: any KeepAwakeAssertionManaging = SystemKeepAwakeAssertionManager()) {
         self.assertionManager = assertionManager
-        self.powerModeProvider = powerModeProvider
-        self.isLowPowerModeEnabled = powerModeProvider.isLowPowerModeEnabled
-
-        guard observesPowerStateChanges else {
-            return
-        }
-
-        powerStateObserver = NotificationCenter.default.addObserver(
-            forName: .NSProcessInfoPowerStateDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.handlePowerStateChange()
-            }
-        }
-    }
-
-    deinit {
-        if let powerStateObserver {
-            NotificationCenter.default.removeObserver(powerStateObserver)
-        }
-
     }
 
     @discardableResult
     func start() -> Bool {
-        refreshPowerMode()
-        guard !isLowPowerModeEnabled else {
-            return false
-        }
-
         guard !isActive else {
             return true
         }
@@ -111,20 +65,6 @@ final class KeepAwakeService: ObservableObject {
     func stop() {
         releaseAssertions()
         isActive = false
-    }
-
-    func handlePowerStateChange() {
-        refreshPowerMode()
-        guard isLowPowerModeEnabled, isActive else {
-            return
-        }
-
-        stop()
-        onLowPowerModeEnabled?()
-    }
-
-    private func refreshPowerMode() {
-        isLowPowerModeEnabled = powerModeProvider.isLowPowerModeEnabled
     }
 
     private func releaseAssertions() {

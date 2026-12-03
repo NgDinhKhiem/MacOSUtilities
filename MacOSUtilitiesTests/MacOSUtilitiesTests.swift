@@ -614,29 +614,23 @@ struct MacOSUtilitiesTests {
     }
 
     @MainActor
-    @Test func keepAwakeDoesNotStartInLowPowerMode() {
+    @Test func keepAwakeStartsAndTakesBothAssertions() {
         let assertions = MockKeepAwakeAssertionManager()
-        let powerMode = MockPowerModeProvider(isLowPowerModeEnabled: true)
-        let service = KeepAwakeService(
-            assertionManager: assertions,
-            powerModeProvider: powerMode,
-            observesPowerStateChanges: false
-        )
+        let service = KeepAwakeService(assertionManager: assertions)
 
-        #expect(!service.start())
-        #expect(!service.isActive)
-        #expect(assertions.createdTypes.isEmpty)
+        #expect(service.start())
+        #expect(service.isActive)
+        #expect(assertions.createdTypes.count == 2)
+
+        // Starting again must not stack assertions.
+        #expect(service.start())
+        #expect(assertions.createdTypes.count == 2)
     }
 
     @MainActor
     @Test func keepAwakeReleasesBothAssertionsWhenStopped() {
         let assertions = MockKeepAwakeAssertionManager()
-        let powerMode = MockPowerModeProvider(isLowPowerModeEnabled: false)
-        let service = KeepAwakeService(
-            assertionManager: assertions,
-            powerModeProvider: powerMode,
-            observesPowerStateChanges: false
-        )
+        let service = KeepAwakeService(assertionManager: assertions)
 
         #expect(service.start())
         #expect(service.isActive)
@@ -645,30 +639,6 @@ struct MacOSUtilitiesTests {
         service.stop()
 
         #expect(!service.isActive)
-        #expect(assertions.releasedIdentifiers.count == 2)
-    }
-
-    @MainActor
-    @Test func keepAwakeStopsWhenLowPowerModeTurnsOn() {
-        let assertions = MockKeepAwakeAssertionManager()
-        let powerMode = MockPowerModeProvider(isLowPowerModeEnabled: false)
-        let service = KeepAwakeService(
-            assertionManager: assertions,
-            powerModeProvider: powerMode,
-            observesPowerStateChanges: false
-        )
-        var didDisable = false
-        service.onLowPowerModeEnabled = {
-            didDisable = true
-        }
-
-        #expect(service.start())
-        powerMode.isLowPowerModeEnabled = true
-        service.handlePowerStateChange()
-
-        #expect(service.isLowPowerModeEnabled)
-        #expect(!service.isActive)
-        #expect(didDisable)
         #expect(assertions.releasedIdentifiers.count == 2)
     }
 
@@ -713,13 +683,5 @@ private final class MockKeepAwakeAssertionManager: KeepAwakeAssertionManaging {
     func releaseAssertion(_ identifier: IOPMAssertionID) -> IOReturn {
         releasedIdentifiers.append(identifier)
         return kIOReturnSuccess
-    }
-}
-
-private final class MockPowerModeProvider: PowerModeProviding {
-    var isLowPowerModeEnabled: Bool
-
-    init(isLowPowerModeEnabled: Bool) {
-        self.isLowPowerModeEnabled = isLowPowerModeEnabled
     }
 }
