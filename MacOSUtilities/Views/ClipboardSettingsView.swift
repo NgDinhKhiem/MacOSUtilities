@@ -154,7 +154,7 @@ struct ClipboardSettingsView: View {
                 }
                 .buttonStyle(GlassPillButtonStyle(tint: .accentColor, isProminent: true))
             } else {
-                Button("Download") {
+                Button("View Release") {
                     updateService.openReleasePage()
                 }
                 .buttonStyle(GlassPillButtonStyle(tint: .accentColor, isProminent: true))

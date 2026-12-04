@@ -373,7 +373,7 @@ final class UpdateService: ObservableObject {
     nonisolated static func installBlocker(for appURL: URL) -> String? {
         let path = appURL.path
         if path.contains("/DerivedData/") || path.contains("/Build/Products/") {
-            return "This is a development build. Install updates from the DMG instead."
+            return "This copy is in an Xcode build folder. Install the app in Applications to use in-app updates."
         }
 
         let parentPath = appURL.deletingLastPathComponent().path
