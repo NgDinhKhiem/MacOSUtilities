@@ -203,6 +203,30 @@ struct MacOSUtilitiesTests {
         }
     }
 
+    @Test func updateMatchesChecksumToVersionedDMG() throws {
+        let download = "https://github.com/NgDinhKhiem/MacOSUtilities/releases/download/v1.0.0"
+        let json = """
+        {
+          "tag_name": "v1.0.0",
+          "html_url": "https://github.com/NgDinhKhiem/MacOSUtilities/releases/tag/v1.0.0",
+          "assets": [
+            {"name": "MacOSUtilities-9.0.dmg", "browser_download_url": "\(download)/MacOSUtilities-9.0.dmg"},
+            {"name": "MacOSUtilities-9.0.sha256", "browser_download_url": "\(download)/MacOSUtilities-9.0.sha256"},
+            {"name": "MacOSUtilities-1.0.dmg", "browser_download_url": "\(download)/MacOSUtilities-1.0.dmg"},
+            {"name": "MacOSUtilities-1.0.sha256", "browser_download_url": "\(download)/MacOSUtilities-1.0.sha256"}
+          ]
+        }
+        """
+
+        let release = try UpdateService.parseRelease(Data(json.utf8))
+        #expect(release.dmgURL.lastPathComponent == "MacOSUtilities-1.0.dmg")
+        #expect(release.checksumURL?.lastPathComponent == "MacOSUtilities-1.0.sha256")
+
+        let missingChecksum = json.replacingOccurrences(of: "MacOSUtilities-1.0.sha256", with: "unrelated.sha256")
+        let manualRelease = try UpdateService.parseRelease(Data(missingChecksum.utf8))
+        #expect(manualRelease.checksumURL == nil)
+    }
+
     @Test func updateReadsShasumOutput() {
         let hash = String(repeating: "aB", count: 32)
 

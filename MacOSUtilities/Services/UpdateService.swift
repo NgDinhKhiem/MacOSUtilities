@@ -17,6 +17,7 @@ enum UpdateState: Equatable {
     case available(AppRelease)
     case downloading(AppRelease, progress: Double)
     case installing(AppRelease)
+    case installFailed(AppRelease, message: String)
     case failed(String)
 }
 
@@ -38,14 +39,17 @@ struct UpdateError: LocalizedError {
 @MainActor
 final class UpdateService: ObservableObject {
     static let shared = UpdateService()
-    static let repository = "NgDinhKhiem/MacOSUtilities"
+    nonisolated static let repository = "NgDinhKhiem/MacOSUtilities"
     private static let staleCheckInterval: TimeInterval = 6 * 60 * 60
+    private static let retryCheckInterval: TimeInterval = 15 * 60
 
     @Published private(set) var state: UpdateState = .idle
     @Published private(set) var lastCheckedAt: Date?
 
     let currentVersion: String
     private let session: URLSession
+    private var automaticCheckTimer: Timer?
+    private var nextAutomaticCheckAt = Date.distantPast
 
     init(
         currentVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
@@ -56,11 +60,12 @@ final class UpdateService: ObservableObject {
     }
 
     var availableRelease: AppRelease? {
-        if case .available(let release) = state {
+        switch state {
+        case .available(let release), .installFailed(let release, _):
             return release
+        default:
+            return nil
         }
-
-        return nil
     }
 
     var isUpdateAvailable: Bool {
@@ -71,14 +76,33 @@ final class UpdateService: ObservableObject {
         switch state {
         case .checking, .downloading, .installing:
             return true
-        case .idle, .upToDate, .available, .failed:
+        case .idle, .upToDate, .available, .installFailed, .failed:
             return false
         }
     }
 
     /// Why this copy of the app cannot replace itself, or nil when it can.
     var installBlocker: String? {
-        Self.installBlocker(for: Bundle.main.bundleURL)
+        if let release = availableRelease, release.checksumURL == nil {
+            return "This release has no matching checksum. Download it manually."
+        }
+        return Self.installBlocker(for: Bundle.main.bundleURL)
+    }
+
+    func startAutomaticChecks() {
+        guard automaticCheckTimer == nil else { return }
+
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.checkIfStale() }
+        }
+        timer.tolerance = 15
+        automaticCheckTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        checkIfStale()
+    }
+
+    deinit {
+        automaticCheckTimer?.invalidate()
     }
 
     func checkForUpdates(userInitiated: Bool = true) {
@@ -93,6 +117,12 @@ final class UpdateService: ObservableObject {
             do {
                 let release = try await fetchLatestRelease()
                 lastCheckedAt = Date()
+                nextAutomaticCheckAt = Date().addingTimeInterval(Self.staleCheckInterval)
+
+                if case .installFailed(let previousRelease, _) = previousState, previousRelease == release {
+                    state = previousState
+                    return
+                }
 
                 if Self.compareVersions(release.version, currentVersion) == .orderedDescending {
                     state = .available(release)
@@ -100,6 +130,7 @@ final class UpdateService: ObservableObject {
                     state = .upToDate
                 }
             } catch {
+                nextAutomaticCheckAt = Date().addingTimeInterval(Self.retryCheckInterval)
                 // Background checks stay quiet; only a button press shows the error.
                 state = userInitiated ? .failed("Could not check for updates: \(error.localizedDescription)") : previousState
             }
@@ -107,12 +138,7 @@ final class UpdateService: ObservableObject {
     }
 
     func checkIfStale() {
-        guard let lastCheckedAt else {
-            checkForUpdates(userInitiated: false)
-            return
-        }
-
-        if Date().timeIntervalSince(lastCheckedAt) > Self.staleCheckInterval {
+        if Date() >= nextAutomaticCheckAt {
             checkForUpdates(userInitiated: false)
         }
     }
@@ -124,15 +150,14 @@ final class UpdateService: ObservableObject {
     }
 
     func installUpdate() {
-        guard case .available(let release) = state else {
-            return
-        }
+        guard let release = availableRelease else { return }
 
         if let installBlocker {
-            state = .failed(installBlocker)
+            state = .installFailed(release, message: installBlocker)
             return
         }
 
+        state = .downloading(release, progress: 0)
         Task {
             await performInstall(release)
         }
@@ -145,8 +170,6 @@ final class UpdateService: ObservableObject {
         let workDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("MacOSUtilities-Update-\(UUID().uuidString)", isDirectory: true)
 
-        state = .downloading(release, progress: 0)
-
         do {
             try FileManager.default.createDirectory(at: workDirectory, withIntermediateDirectories: true)
 
@@ -156,7 +179,8 @@ final class UpdateService: ObservableObject {
 
             let dmgURL = workDirectory.appendingPathComponent("update.dmg")
             try await download(release.dmgURL, to: dmgURL) { [weak self] progress in
-                self?.state = .downloading(release, progress: progress)
+                guard let self, case .downloading = self.state else { return }
+                self.state = .downloading(release, progress: progress)
             }
 
             let (checksumData, checksumResponse) = try await session.data(from: checksumURL)
@@ -196,12 +220,15 @@ final class UpdateService: ObservableObject {
             NSApp.terminate(nil)
         } catch {
             try? FileManager.default.removeItem(at: workDirectory)
-            state = .failed(error.localizedDescription)
+            state = .installFailed(release, message: error.localizedDescription)
         }
     }
 
     private func fetchLatestRelease() async throws -> AppRelease {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.repository)/releases/latest")!)
+        var request = URLRequest(
+            url: URL(string: "https://api.github.com/repos/\(Self.repository)/releases/latest")!,
+            cachePolicy: .reloadIgnoringLocalCacheData
+        )
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("MacOSUtilities/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 20
@@ -269,18 +296,26 @@ final class UpdateService: ObservableObject {
             ? String(release.tag_name.dropFirst())
             : release.tag_name
 
-        guard let dmgAsset = release.assets.first(where: { $0.name.hasPrefix("MacOSUtilities-") && $0.name.hasSuffix(".dmg") }) else {
-            throw UpdateError("The latest release has no MacOSUtilities DMG.")
+        guard isReleaseVersion(version) else {
+            throw UpdateError("The latest release tag has an invalid version.")
         }
 
-        guard isTrustedDownloadURL(dmgAsset.browser_download_url) else {
-            throw UpdateError("The release download is not hosted on GitHub.")
+        let prefix = "MacOSUtilities-"
+        let candidates = release.assets.filter { asset in
+            guard asset.name.hasPrefix(prefix), asset.name.hasSuffix(".dmg") else { return false }
+            let assetVersion = String(asset.name.dropFirst(prefix.count).dropLast(4))
+            return isReleaseVersion(assetVersion) && compareVersions(assetVersion, version) == .orderedSame
+        }
+        guard let dmgAsset = candidates.first(where: { $0.name == "\(prefix)\(version).dmg" }) ?? candidates.first,
+              isReleaseAsset(dmgAsset.browser_download_url, tag: release.tag_name, name: dmgAsset.name) else {
+            throw UpdateError("The latest release has no MacOSUtilities DMG matching its tag.")
         }
 
+        let checksumName = dmgAsset.name.dropLast(4) + ".sha256"
         let checksumURL = release.assets
-            .first { $0.name.hasSuffix(".sha256") }
+            .first { $0.name == checksumName }
             .map(\.browser_download_url)
-            .flatMap { isTrustedDownloadURL($0) ? $0 : nil }
+            .flatMap { isReleaseAsset($0, tag: release.tag_name, name: String(checksumName)) ? $0 : nil }
 
         return AppRelease(
             version: version,
@@ -291,8 +326,13 @@ final class UpdateService: ObservableObject {
         )
     }
 
-    nonisolated static func isTrustedDownloadURL(_ url: URL) -> Bool {
+    nonisolated private static func isReleaseVersion(_ version: String) -> Bool {
+        version.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil
+    }
+
+    nonisolated private static func isReleaseAsset(_ url: URL, tag: String, name: String) -> Bool {
         url.scheme == "https" && url.host == "github.com"
+            && url.path == "/\(repository)/releases/download/\(tag)/\(name)"
     }
 
     /// Compares dotted numeric versions; missing parts count as 0, so "1.0" equals "1.0.0".
@@ -418,32 +458,55 @@ final class UpdateService: ObservableObject {
     private static let installerScript = """
     #!/bin/sh
     pid="$1"; staged="$2"; target="$3"; workdir="$4"
+    PATH=/usr/bin:/bin
 
     # Wait up to 30s for the running app to quit.
     i=0
     while kill -0 "$pid" 2>/dev/null; do
       i=$((i + 1))
-      [ "$i" -gt 300 ] && exit 1
+      if [ "$i" -gt 300 ]; then
+        rm -rf "$workdir"
+        exit 1
+      fi
       sleep 0.1
     done
 
-    backup="${target}.update-backup"
-    rm -rf "$backup"
-    if ! mv "$target" "$backup"; then
+    if ! swapdir=$(mktemp -d "${target}.update.XXXXXXXX"); then
+      rm -rf "$workdir"
+      open "$target"
+      exit 1
+    fi
+    replacement="$swapdir/replacement.app"
+    backup="$swapdir/backup.app"
+
+    cleanup() {
+      rm -rf "$swapdir" "$workdir"
+    }
+
+    if ! ditto "$staged" "$replacement"; then
+      cleanup
       open "$target"
       exit 1
     fi
 
-    if ditto "$staged" "$target"; then
-      rm -rf "$backup"
-    else
-      rm -rf "$target"
-      mv "$backup" "$target"
+    if ! mv "$target" "$backup"; then
+      cleanup
+      open "$target"
+      exit 1
     fi
 
-    xattr -dr com.apple.quarantine "$target" 2>/dev/null
+    if mv "$replacement" "$target"; then
+      if open "$target"; then
+        cleanup
+        exit 0
+      fi
+      mv "$target" "$replacement" || exit 1
+    fi
+
+    mv "$backup" "$target" || exit 1
     open "$target"
-    rm -rf "$workdir"
+    cleanup
+    exit 1
     """
 
     private static func launchInstaller(
