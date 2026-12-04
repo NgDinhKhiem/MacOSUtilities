@@ -272,6 +272,8 @@ final class ClipboardPanelController: NSObject {
         }
 
         return window === panel || window === settingsPanel
+            || (settingsPanel?.isVisible == true && window is NSOpenPanel)
+            || window.sheetParent.map { isOwnWindow($0) } == true
     }
 
     private func showPanel() {
@@ -470,6 +472,7 @@ final class ClipboardPanelController: NSObject {
             return false
         }
 
+        if isOwnWindow(event.window) { return false }
         return !containsInOwnWindows(screenLocation(for: event))
     }
 
@@ -478,6 +481,9 @@ final class ClipboardPanelController: NSObject {
             return false
         }
 
+        if settingsPanel?.attachedSheet != nil || (NSApp.modalWindow is NSOpenPanel && settingsPanel?.isVisible == true) {
+            return false
+        }
         return !containsInOwnWindows(NSEvent.mouseLocation)
     }
 

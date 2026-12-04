@@ -110,9 +110,14 @@ final class AuthenticatorStore: ObservableObject {
             return false
         }
 
+        return add(AuthenticatorImportEntry(name: name, secret: decoded))
+    }
+
+    @discardableResult
+    func add(_ entry: AuthenticatorImportEntry) -> Bool {
         var query = accountQuery(UUID())
-        query[kSecAttrLabel as String] = name
-        query[kSecValueData as String] = decoded
+        query[kSecAttrLabel as String] = entry.name
+        query[kSecValueData as String] = entry.secret
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else {
             errorMessage = "Could not save the authenticator account to Keychain (\(status))."

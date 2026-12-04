@@ -1,6 +1,7 @@
 import Testing
 import AppKit
 import Carbon.HIToolbox
+import CoreImage
 import IOKit.pwr_mgt
 @testable import MacOSUtilities
 
@@ -176,6 +177,44 @@ struct MacOSUtilitiesTests {
         #expect(TOTP.decodeSecret("my======") == Data("f".utf8))
         #expect(TOTP.decodeSecret("MZ======") == nil)
         #expect(TOTP.decodeSecret("M=Y=====") == nil)
+    }
+
+    @Test func authenticatorReadsGoogleTransferQRImage() throws {
+        let secret = Data("12345678901234567890".utf8)
+        let account = Data([10, UInt8(secret.count)]) + secret
+            + Data([18, 4]) + Data("demo".utf8)
+            + Data([26, 4]) + Data("Test".utf8)
+            + Data([32, 1, 40, 1, 48, 2])
+        let hotp = Data(account.dropLast()) + Data([1])
+        let payload = Data([10, UInt8(account.count)]) + account
+            + Data([10, UInt8(hotp.count)]) + hotp
+            + Data([16, 1, 24, 2, 32, 1, 40, 42])
+        var url = URLComponents()
+        url.scheme = "otpauth-migration"
+        url.host = "offline"
+        url.queryItems = [URLQueryItem(name: "data", value: payload.base64EncodedString())]
+        let message = try #require(url.string)
+
+        let generator = try #require(CIFilter(name: "CIQRCodeGenerator"))
+        generator.setValue(Data(message.utf8), forKey: "inputMessage")
+        let qr = try #require(generator.outputImage).transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let frame = qr.extent.insetBy(dx: -24, dy: -24)
+        let image = qr.composited(over: CIImage(color: .white).cropped(to: frame))
+        let rendered = try #require(CIContext().createCGImage(image, from: frame))
+        let png = try #require(NSBitmapImageRep(cgImage: rendered).representation(using: .png, properties: [:]))
+        let messages = try AuthenticatorQR.messages(in: png)
+        #expect(messages == [message])
+
+        let part = try AuthenticatorQR.parse(try #require(messages.first))
+        #expect(part.batchID == 42)
+        #expect(part.count == 2)
+        #expect(part.index == 1)
+        #expect(part.unsupportedCount == 1)
+        #expect(part.entries.map(\.name) == ["Test - demo"])
+        #expect(part.entries.first?.secret == secret)
+        #expect(throws: AuthenticatorQR.Failure.self) {
+            try AuthenticatorQR.parse("otpauth-migration://offline?data=Cv8%3D")
+        }
     }
 
     @MainActor
