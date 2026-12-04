@@ -67,8 +67,8 @@ final class ClipboardAppController: ObservableObject {
             moveTab: { [weak self] direction in
                 self?.pastePickerController.moveTab(by: direction)
             },
-            selectedItems: { [weak self] in
-                self?.pastePickerController.selectedItems
+            selectedCandidate: { [weak self] in
+                self?.pastePickerController.selectedCandidate
             }
         )
 

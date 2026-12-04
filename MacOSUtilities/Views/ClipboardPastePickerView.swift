@@ -106,7 +106,7 @@ struct ClipboardPastePickerView: View {
                     .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .disabled(tab == .recent ? state.recentCandidates.isEmpty : state.savedCandidates.isEmpty)
+                .disabled(state.candidates(for: tab).isEmpty)
             }
         }
         .padding(2)
@@ -186,7 +186,7 @@ private struct ClipboardPastePickerRow: View {
                 .frame(width: 32, height: 32)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         } else {
-            Image(systemName: candidate.preview.systemImage)
+            Image(systemName: candidate.authAccountID == nil ? candidate.preview.systemImage : "key.fill")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(candidate.source.tint)
                 .frame(width: 32, height: 32)

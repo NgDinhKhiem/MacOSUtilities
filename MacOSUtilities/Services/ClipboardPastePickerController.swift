@@ -4,6 +4,7 @@ import SwiftUI
 enum ClipboardPastePickerSource: CaseIterable, Hashable, Identifiable {
     case recent
     case saved
+    case authCodes
 
     var title: String {
         switch self {
@@ -11,6 +12,8 @@ enum ClipboardPastePickerSource: CaseIterable, Hashable, Identifiable {
             return "Recent"
         case .saved:
             return "Saved"
+        case .authCodes:
+            return "Auth Codes"
         }
     }
 
@@ -22,6 +25,8 @@ enum ClipboardPastePickerSource: CaseIterable, Hashable, Identifiable {
             return .accentColor
         case .saved:
             return .orange
+        case .authCodes:
+            return .teal
         }
     }
 }
@@ -34,6 +39,7 @@ struct ClipboardPastePickerCandidate: Identifiable {
     let thumbnailImage: NSImage?
     let items: [ClipboardStoredItem]
     let isHidden: Bool
+    let authAccountID: UUID?
 
     init(entry: ClipboardHistoryEntry) {
         id = "recent-\(entry.id.uuidString)"
@@ -43,6 +49,7 @@ struct ClipboardPastePickerCandidate: Identifiable {
         thumbnailImage = entry.thumbnailImage
         items = entry.items
         isHidden = false
+        authAccountID = nil
     }
 
     init(entry: LongTermClipboardEntry) {
@@ -54,6 +61,18 @@ struct ClipboardPastePickerCandidate: Identifiable {
         thumbnailImage = entry.isHidden ? nil : entry.entry.thumbnailImage
         items = entry.entry.items
         isHidden = entry.isHidden
+        authAccountID = nil
+    }
+
+    init(account: AuthenticatorAccount) {
+        id = "auth-\(account.id.uuidString)"
+        source = .authCodes
+        title = account.name
+        preview = .text("")
+        thumbnailImage = nil
+        items = []
+        isHidden = false
+        authAccountID = account.id
     }
 }
 
@@ -61,39 +80,37 @@ struct ClipboardPastePickerCandidate: Identifiable {
 final class ClipboardPastePickerState: ObservableObject {
     @Published private(set) var recentCandidates: [ClipboardPastePickerCandidate] = []
     @Published private(set) var savedCandidates: [ClipboardPastePickerCandidate] = []
+    @Published private(set) var authCandidates: [ClipboardPastePickerCandidate] = []
     @Published private(set) var selectedTab: ClipboardPastePickerSource = .recent
     @Published private(set) var selectedCandidateID: ClipboardPastePickerCandidate.ID?
     /// Changes on every show so the list is rebuilt fresh: no recycled rows or stale scroll offset.
     @Published private(set) var sessionID = UUID()
 
     var candidates: [ClipboardPastePickerCandidate] {
-        recentCandidates + savedCandidates
+        recentCandidates + savedCandidates + authCandidates
     }
 
     var visibleCandidates: [ClipboardPastePickerCandidate] {
-        switch selectedTab {
-        case .recent:
-            return recentCandidates
-        case .saved:
-            return savedCandidates
-        }
+        candidates(for: selectedTab)
     }
 
     var selectedCandidate: ClipboardPastePickerCandidate? {
         visibleCandidates.first { $0.id == selectedCandidateID }
     }
 
-    func show(recent: [ClipboardHistoryEntry], saved: [LongTermClipboardEntry]) {
+    func show(recent: [ClipboardHistoryEntry], saved: [LongTermClipboardEntry], accounts: [AuthenticatorAccount] = []) {
         sessionID = UUID()
         recentCandidates = recent.map(ClipboardPastePickerCandidate.init(entry:))
         savedCandidates = saved.map(ClipboardPastePickerCandidate.init(entry:))
-        selectedTab = recentCandidates.isEmpty ? .saved : .recent
+        authCandidates = accounts.map(ClipboardPastePickerCandidate.init(account:))
+        selectedTab = ClipboardPastePickerSource.allCases.first { !candidates(for: $0).isEmpty } ?? .recent
         selectedCandidateID = visibleCandidates.first?.id
     }
 
     func hide() {
         recentCandidates = []
         savedCandidates = []
+        authCandidates = []
         selectedTab = .recent
         selectedCandidateID = nil
     }
@@ -109,17 +126,10 @@ final class ClipboardPastePickerState: ObservableObject {
     }
 
     func moveTab(by direction: Int) {
-        guard direction != 0 else {
-            return
-        }
-
-        let targetTab: ClipboardPastePickerSource = selectedTab == .recent ? .saved : .recent
-        guard !candidates(for: targetTab).isEmpty else {
-            return
-        }
-
-        selectedTab = targetTab
-        selectedCandidateID = visibleCandidates.first?.id
+        let tabs = ClipboardPastePickerSource.allCases.filter { !candidates(for: $0).isEmpty }
+        guard direction != 0, tabs.count > 1, let current = tabs.firstIndex(of: selectedTab) else { return }
+        let offset = direction > 0 ? 1 : -1
+        select(tab: tabs[(current + offset + tabs.count) % tabs.count])
     }
 
     func select(tab: ClipboardPastePickerSource) {
@@ -131,12 +141,14 @@ final class ClipboardPastePickerState: ObservableObject {
         selectedCandidateID = visibleCandidates.first?.id
     }
 
-    private func candidates(for tab: ClipboardPastePickerSource) -> [ClipboardPastePickerCandidate] {
+    func candidates(for tab: ClipboardPastePickerSource) -> [ClipboardPastePickerCandidate] {
         switch tab {
         case .recent:
             return recentCandidates
         case .saved:
             return savedCandidates
+        case .authCodes:
+            return authCandidates
         }
     }
 }
@@ -169,7 +181,9 @@ final class ClipboardPastePickerController {
             return
         }
 
-        state.show(recent: store.entries, saved: longTermStore.entries)
+        let authenticator = AuthenticatorStore.shared
+        authenticator.refresh()
+        state.show(recent: store.entries, saved: longTermStore.entries, accounts: authenticator.accounts)
         guard !state.candidates.isEmpty else {
             return
         }
@@ -206,8 +220,8 @@ final class ClipboardPastePickerController {
         state.moveTab(by: direction)
     }
 
-    var selectedItems: [ClipboardStoredItem]? {
-        state.selectedCandidate?.items
+    var selectedCandidate: ClipboardPastePickerCandidate? {
+        state.selectedCandidate
     }
 
     private func makePanel() -> ClipboardPastePickerWindow {

@@ -168,6 +168,52 @@ struct MacOSUtilitiesTests {
         #expect(UpdateService.compareVersions("2.0", "1.9.9") == .orderedDescending)
     }
 
+    @Test func authenticatorGeneratesStandardTOTPCodes() throws {
+        let secret = try #require(TOTP.decodeSecret("GEZD GNBV-GY3T QOJQ GEZDGNBVGY3TQOJQ"))
+        #expect(secret == Data("12345678901234567890".utf8))
+        #expect(TOTP.code(secret: secret, at: Date(timeIntervalSince1970: 59)) == "287082")
+        #expect(TOTP.code(secret: secret, at: Date(timeIntervalSince1970: 1_111_111_109)) == "081804")
+        #expect(TOTP.decodeSecret("my======") == Data("f".utf8))
+        #expect(TOTP.decodeSecret("MZ======") == nil)
+        #expect(TOTP.decodeSecret("M=Y=====") == nil)
+    }
+
+    @MainActor
+    @Test func authPickerAccountsCarryOnlyMetadataAndSkipEmptyTabs() {
+        let state = ClipboardPastePickerState()
+        let account = AuthenticatorAccount(id: UUID(), name: "Example")
+        state.show(recent: [makeEntry(text: "Recent value")], saved: [], accounts: [account])
+        state.moveTab(by: -1)
+        #expect(state.selectedTab == .authCodes)
+        #expect(state.selectedCandidate?.authAccountID == account.id)
+        #expect(state.selectedCandidate?.title == "Example")
+        #expect(state.selectedCandidate?.items.isEmpty == true)
+
+        state.show(recent: [], saved: [], accounts: [account])
+        #expect(state.selectedTab == .authCodes)
+    }
+
+    @MainActor
+    @Test func authPasteboardCodesStayOutOfHistoryAndPreserveNewCopies() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let pasteboard = SystemPasteboard(board)
+        let previous = makeEntry(text: "Previous").items
+        #expect(pasteboard.writeStoredItems(previous))
+        #expect(pasteboard.writeAuthCode("123456"))
+        let authChangeCount = pasteboard.changeCount
+        #expect(board.string(forType: .string) == "123456")
+        #expect(pasteboard.readStoredItems().isEmpty)
+        pasteboard.restore(previous, ifUnchangedSince: authChangeCount)
+        #expect(board.string(forType: .string) == "Previous")
+
+        #expect(pasteboard.writeAuthCode("123456"))
+        let secondAuthChangeCount = pasteboard.changeCount
+        #expect(pasteboard.writeStoredItems(makeEntry(text: "New copy").items))
+        pasteboard.restore(previous, ifUnchangedSince: secondAuthChangeCount)
+        #expect(board.string(forType: .string) == "New copy")
+    }
+
     @Test func updateParsesReleaseAssetsFromGitHub() throws {
         let json = """
         {
