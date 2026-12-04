@@ -144,7 +144,7 @@ final class ClipboardRuntime: ObservableObject {
         setRepeatPasteWhileHolding(repeatPasteWhileHolding)
         setHoldToPasteEnabled(holdToPasteEnabled)
         registerCaptureHotKey()
-        UpdateService.shared.checkForUpdates(userInitiated: false)
+        UpdateService.shared.startAutomaticChecks()
     }
 
     func showPanel() {

@@ -142,9 +142,9 @@ struct ClipboardSettingsView: View {
         case .checking, .installing:
             ProgressView()
                 .controlSize(.small)
-        case .available(let release):
+        case .available(let release), .installFailed(let release, _):
             if updateService.installBlocker == nil {
-                Button("Install \(release.version)") {
+                Button(updateButtonTitle(for: release)) {
                     updateService.installUpdate()
                 }
                 .buttonStyle(GlassPillButtonStyle(tint: .accentColor, isProminent: true))
@@ -158,6 +158,11 @@ struct ClipboardSettingsView: View {
             ProgressView(value: progress)
                 .frame(width: 90)
         }
+    }
+
+    private func updateButtonTitle(for release: AppRelease) -> String {
+        if case .installFailed = updateService.state { return "Retry Install" }
+        return "Install \(release.version)"
     }
 
     @ViewBuilder
@@ -181,7 +186,7 @@ struct ClipboardSettingsView: View {
             statusText("Downloading \(release.version)… \(Int(progress * 100))%", color: .secondary)
         case .installing(let release):
             statusText("Installing \(release.version). The app will relaunch.", color: .secondary)
-        case .failed(let message):
+        case .installFailed(_, let message), .failed(let message):
             statusText(message, color: .orange)
         }
     }
