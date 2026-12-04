@@ -12,14 +12,18 @@ final class HoldToPasteService: ObservableObject {
     private var dismissPicker: (() -> Void)?
     private var moveSelection: ((Int) -> Void)?
     private var moveTab: ((Int) -> Void)?
-    private var selectedItems: (() -> [ClipboardStoredItem]?)?
+    private var selectedCandidate: (() -> ClipboardPastePickerCandidate?)?
     private var didRequestAccessibilityPermission = false
     private var didRequestInputMonitoringPermission = false
     private var pendingRepeatPasteWorkItem: DispatchWorkItem?
+    private var didScheduleRepeatPaste = false
+    private var restoreAuthClipboard: (() -> Void)?
+    private var authClipboardCleanup: DispatchWorkItem?
 
     init() {
         eventTap.onHoldBegan = { [weak self] in
             Task { @MainActor in
+                self?.didScheduleRepeatPaste = false
                 self?.presentPicker?()
             }
         }
@@ -33,9 +37,9 @@ final class HoldToPasteService: ObservableObject {
                 self?.moveTab?(direction)
             }
         }
-        eventTap.onConfirm = { [weak self] targetApplication, didRepeatPaste in
+        eventTap.onConfirm = { [weak self] targetApplication in
             Task { @MainActor in
-                self?.finishPaste(into: targetApplication, didRepeatPaste: didRepeatPaste)
+                self?.finishPaste(into: targetApplication)
             }
         }
         eventTap.onRepeatPaste = { [weak self] targetApplication in
@@ -61,13 +65,13 @@ final class HoldToPasteService: ObservableObject {
         dismissPicker: @escaping () -> Void,
         moveSelection: @escaping (Int) -> Void,
         moveTab: @escaping (Int) -> Void,
-        selectedItems: @escaping () -> [ClipboardStoredItem]?
+        selectedCandidate: @escaping () -> ClipboardPastePickerCandidate?
     ) {
         self.presentPicker = presentPicker
         self.dismissPicker = dismissPicker
         self.moveSelection = moveSelection
         self.moveTab = moveTab
-        self.selectedItems = selectedItems
+        self.selectedCandidate = selectedCandidate
     }
 
     func setRepeatsWhileHeld(_ enabled: Bool) {
@@ -103,12 +107,17 @@ final class HoldToPasteService: ObservableObject {
     func stop() {
         eventTap.stop()
         cancelPendingRepeatPaste()
+        cleanUpAuthClipboard()
         dismissPicker?()
         statusMessage = nil
     }
 
-    private func finishPaste(into targetApplication: NSRunningApplication?, didRepeatPaste: Bool) {
-        if didRepeatPaste {
+    private func finishPaste(into targetApplication: NSRunningApplication?) {
+        if let id = selectedCandidate?()?.authAccountID {
+            cancelPendingRepeatPaste()
+            dismissPicker?()
+            pasteAuthCode(for: id, into: targetApplication)
+        } else if didScheduleRepeatPaste {
             cancelPendingRepeatPaste()
             dismissPicker?()
         } else {
@@ -120,7 +129,9 @@ final class HoldToPasteService: ObservableObject {
         into targetApplication: NSRunningApplication?,
         dismissingPicker: Bool
     ) {
-        guard let items = selectedItems?(), !items.isEmpty else {
+        let candidate = selectedCandidate?()
+        guard candidate?.authAccountID == nil else { return }
+        guard let items = candidate?.items, !items.isEmpty else {
             if dismissingPicker {
                 dismissPicker?()
                 sendCommandV(to: targetApplication)
@@ -136,7 +147,48 @@ final class HoldToPasteService: ObservableObject {
             return
         }
 
+        if !dismissingPicker {
+            didScheduleRepeatPaste = true
+        }
         sendCommandV(to: targetApplication, cancelsWhenHoldEnds: !dismissingPicker)
+    }
+
+    private func pasteAuthCode(for id: UUID, into targetApplication: NSRunningApplication?) {
+        guard let targetApplication, targetApplication.isActive,
+              let code = AuthenticatorStore.shared.code(for: id),
+              targetApplication.isActive else {
+            NSSound.beep()
+            return
+        }
+
+        cleanUpAuthClipboard()
+        let pasteboard = SystemPasteboard()
+        let previousItems = pasteboard.readStoredItems()
+        let didWrite = pasteboard.writeAuthCode(code)
+        let changeCount = pasteboard.changeCount
+        guard didWrite else {
+            pasteboard.restore(previousItems, ifUnchangedSince: changeCount)
+            NSSound.beep()
+            return
+        }
+
+        restoreAuthClipboard = {
+            pasteboard.restore(previousItems, ifUnchangedSince: changeCount)
+        }
+        let cleanup = DispatchWorkItem { [weak self] in self?.cleanUpAuthClipboard() }
+        authClipboardCleanup = cleanup
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: cleanup)
+
+        sendCommandV(to: targetApplication, onlyIf: {
+            targetApplication.isActive && pasteboard.changeCount == changeCount
+        })
+    }
+
+    private func cleanUpAuthClipboard() {
+        authClipboardCleanup?.cancel()
+        authClipboardCleanup = nil
+        restoreAuthClipboard?()
+        restoreAuthClipboard = nil
     }
 
     private func ensureAccessibilityPermission() -> Bool {
@@ -156,14 +208,16 @@ final class HoldToPasteService: ObservableObject {
 
     private func sendCommandV(
         to targetApplication: NSRunningApplication?,
-        cancelsWhenHoldEnds: Bool = false
+        cancelsWhenHoldEnds: Bool = false,
+        onlyIf shouldSend: (() -> Bool)? = nil
     ) {
-        if targetApplication?.isActive == false {
+        if shouldSend == nil, targetApplication?.isActive == false {
             targetApplication?.activate(options: [.activateAllWindows])
         }
 
         // Give the pasteboard server and foreground app time to settle before typing.
         let workItem = DispatchWorkItem {
+            guard shouldSend?() != false else { return }
             let source = CGEventSource(stateID: .hidSystemState)
             let commandDown = CGEvent(
                 keyboardEventSource: source,
@@ -227,7 +281,7 @@ final class HoldToPasteHotKeyMonitor {
     var onHoldBegan: (() -> Void)?
     var onMoveSelection: ((Int) -> Void)?
     var onMoveTab: ((Int) -> Void)?
-    var onConfirm: ((NSRunningApplication?, Bool) -> Void)?
+    var onConfirm: ((NSRunningApplication?) -> Void)?
     var onRepeatPaste: ((NSRunningApplication?) -> Void)?
     var onCancel: (() -> Void)?
     var onQuickPaste: ((NSRunningApplication?) -> Void)?
@@ -274,7 +328,6 @@ final class HoldToPasteHotKeyMonitor {
     private var isTrackingCommandShiftV = false
     private var isPickerVisible = false
     private var suppressNextVKeyUp = false
-    private var didRepeatPaste = false
     private var targetApplication: NSRunningApplication?
 
     func start() -> Bool {
@@ -364,7 +417,6 @@ final class HoldToPasteHotKeyMonitor {
             }
 
             self.isPickerVisible = true
-            self.didRepeatPaste = false
             self.registerFallbackNavigationIfNeeded()
             self.onHoldBegan?()
             self.scheduleRepeatPaste()
@@ -375,12 +427,11 @@ final class HoldToPasteHotKeyMonitor {
 
     private func finishTracking(suppressVKeyUp: Bool = false) {
         let shouldConfirmPicker = isPickerVisible
-        let didRepeatPaste = didRepeatPaste
         let targetApplication = targetApplication
         resetTracking(suppressVKeyUp: suppressVKeyUp)
 
         if shouldConfirmPicker {
-            onConfirm?(targetApplication, didRepeatPaste)
+            onConfirm?(targetApplication)
         } else {
             onQuickPaste?(targetApplication)
         }
@@ -404,7 +455,6 @@ final class HoldToPasteHotKeyMonitor {
         isTrackingCommandShiftV = false
         isPickerVisible = false
         self.suppressNextVKeyUp = suppressVKeyUp
-        didRepeatPaste = false
         targetApplication = nil
     }
 
@@ -455,7 +505,6 @@ final class HoldToPasteHotKeyMonitor {
                 return
             }
 
-            self.didRepeatPaste = true
             self.onRepeatPaste?(self.targetApplication)
             self.scheduleRepeatPaste(after: 0.28)
         }

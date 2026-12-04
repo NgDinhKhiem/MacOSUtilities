@@ -15,6 +15,8 @@ protocol PasteboardWriting {
 
 @MainActor
 struct SystemPasteboard: PasteboardReading, PasteboardWriting {
+    private static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    private static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     private let pasteboard: NSPasteboard
 
     init(_ pasteboard: NSPasteboard = .general) {
@@ -26,7 +28,10 @@ struct SystemPasteboard: PasteboardReading, PasteboardWriting {
     }
 
     func readStoredItems() -> [ClipboardStoredItem] {
-        guard let pasteboardItems = pasteboard.pasteboardItems else {
+        guard let pasteboardItems = pasteboard.pasteboardItems,
+              !pasteboardItems.contains(where: {
+                  $0.types.contains(Self.transientType) || $0.types.contains(Self.concealedType)
+              }) else {
             return []
         }
 
@@ -49,6 +54,24 @@ struct SystemPasteboard: PasteboardReading, PasteboardWriting {
             }
 
             return ClipboardStoredItem(representations: representations)
+        }
+    }
+
+    func writeAuthCode(_ code: String) -> Bool {
+        let item = NSPasteboardItem()
+        item.setString(code, forType: .string)
+        item.setData(Data(), forType: Self.transientType)
+        item.setData(Data(), forType: Self.concealedType)
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([item])
+    }
+
+    func restore(_ items: [ClipboardStoredItem], ifUnchangedSince changeCount: Int) {
+        guard pasteboard.changeCount == changeCount else { return }
+        if items.isEmpty {
+            pasteboard.clearContents()
+        } else {
+            writeStoredItems(items)
         }
     }
 
