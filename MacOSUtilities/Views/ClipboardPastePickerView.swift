@@ -20,18 +20,23 @@ struct ClipboardPastePickerView: View {
 
                     Spacer()
 
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.left")
-                        Image(systemName: "arrow.up")
-                        Image(systemName: "arrow.down")
-                        Image(systemName: "arrow.right")
+                    HStack(spacing: 8) {
+                        Text("\u{2190}\u{2192} Tabs")
+                        Text("\u{2191}\u{2193} Select")
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(.thinMaterial, in: Capsule())
+                    .accessibilityLabel("Left and right switch tabs. Up and down select an item.")
                 }
+                Text(state.selectedTab == .authCodes
+                     ? "Release V to paste the current code"
+                     : "Release V to paste the selected item")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
                 .padding(12)
                 .glassSurface(material: .thinMaterial, isInteractive: true)
 
@@ -97,9 +102,15 @@ struct ClipboardPastePickerView: View {
                                 .matchedGeometryEffect(id: "paste-picker-tab", in: tabBubbleNamespace)
                         }
 
-                        Text(tab.title)
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium, design: .rounded))
-                            .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.74))
+                        HStack(spacing: 5) {
+                            if tab == .authCodes {
+                                Image(systemName: "key.fill")
+                                    .accessibilityHidden(true)
+                            }
+                            Text(tab.title)
+                        }
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.74))
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 26)
@@ -107,6 +118,7 @@ struct ClipboardPastePickerView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(state.candidates(for: tab).isEmpty)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(2)

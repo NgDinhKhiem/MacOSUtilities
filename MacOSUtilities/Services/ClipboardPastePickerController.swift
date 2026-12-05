@@ -85,6 +85,7 @@ final class ClipboardPastePickerState: ObservableObject {
     @Published private(set) var selectedCandidateID: ClipboardPastePickerCandidate.ID?
     /// Changes on every show so the list is rebuilt fresh: no recycled rows or stale scroll offset.
     @Published private(set) var sessionID = UUID()
+    private var lastSelectedTab: ClipboardPastePickerSource?
 
     var candidates: [ClipboardPastePickerCandidate] {
         recentCandidates + savedCandidates + authCandidates
@@ -103,7 +104,12 @@ final class ClipboardPastePickerState: ObservableObject {
         recentCandidates = recent.map(ClipboardPastePickerCandidate.init(entry:))
         savedCandidates = saved.map(ClipboardPastePickerCandidate.init(entry:))
         authCandidates = accounts.map(ClipboardPastePickerCandidate.init(account:))
-        selectedTab = ClipboardPastePickerSource.allCases.first { !candidates(for: $0).isEmpty } ?? .recent
+        let availableTabs = ClipboardPastePickerSource.allCases.filter { !candidates(for: $0).isEmpty }
+        if let lastSelectedTab, availableTabs.contains(lastSelectedTab) {
+            selectedTab = lastSelectedTab
+        } else {
+            selectedTab = availableTabs.first ?? .recent
+        }
         selectedCandidateID = visibleCandidates.first?.id
     }
 
@@ -138,6 +144,7 @@ final class ClipboardPastePickerState: ObservableObject {
         }
 
         selectedTab = tab
+        lastSelectedTab = tab
         selectedCandidateID = visibleCandidates.first?.id
     }
 
