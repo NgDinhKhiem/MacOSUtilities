@@ -189,13 +189,23 @@ struct AuthenticatorSettingsView: View {
     }
 
     private func acceptMessages(_ messages: [String]) {
-        let parts = messages.compactMap { try? AuthenticatorQR.parse($0) }
+        var parts: [AuthenticatorQR.Part] = []
+        var failure: AuthenticatorQR.Failure = .wrongQRType
+        for message in messages {
+            do {
+                parts.append(try AuthenticatorQR.parse(message))
+            } catch let error as AuthenticatorQR.Failure {
+                if error != .wrongQRType { failure = error }
+            } catch {
+                failure = .invalidTransfer
+            }
+        }
         guard !parts.isEmpty else {
-            importMessage = AuthenticatorQR.Failure.invalidTransfer.localizedDescription
+            importMessage = failure.localizedDescription
             return
         }
         let batch = transferParts.values.first ?? parts[0]
-        guard parts.allSatisfy({ $0.batchID == batch.batchID && $0.count == batch.count }) else {
+        guard parts.allSatisfy({ $0.version == batch.version && $0.batchID == batch.batchID && $0.count == batch.count }) else {
             importMessage = AuthenticatorQR.Failure.mixedTransfers.localizedDescription
             return
         }
