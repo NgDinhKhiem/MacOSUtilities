@@ -80,11 +80,6 @@ struct ClipboardSettingsView: View {
             .padding(10)
             .glassSurface(cornerRadius: 10, material: .ultraThinMaterial)
 
-            AuthenticatorSettingsView()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .glassSurface(cornerRadius: 10, material: .ultraThinMaterial)
-
             updatesSection
                 .padding(10)
                 .glassSurface(cornerRadius: 10, material: .ultraThinMaterial)
