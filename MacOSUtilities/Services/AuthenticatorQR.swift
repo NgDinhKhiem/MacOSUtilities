@@ -8,6 +8,7 @@ struct AuthenticatorImportEntry {
 
 enum AuthenticatorQR {
     struct Part {
+        let version: UInt64
         let batchID: UInt64
         let count: Int
         let index: Int
@@ -16,13 +17,15 @@ enum AuthenticatorQR {
     }
 
     enum Failure: LocalizedError {
-        case unreadable, noCode, invalidTransfer, mixedTransfers
+        case unreadable, noCode, wrongQRType, invalidTransfer, unsupportedVersion, mixedTransfers
 
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Could not read the selected image."
             case .noCode: return "No QR code found in the image."
-            case .invalidTransfer: return "This QR code is not a valid Google Authenticator transfer."
+            case .wrongQRType: return "Use a QR code from Transfer accounts > Export accounts in Google Authenticator."
+            case .invalidTransfer: return "The transfer data could not be read. Try scanning the full QR code again."
+            case .unsupportedVersion: return "This Google Authenticator export format is newer than this app supports."
             case .mixedTransfers: return "Start over before scanning a different Google Authenticator transfer."
             }
         }
@@ -42,11 +45,13 @@ enum AuthenticatorQR {
     }
 
     static func parse(_ message: String) throws -> Part {
-        guard message.utf8.count <= 65_536,
-              let url = URLComponents(string: message),
-              url.scheme == "otpauth-migration", url.host == "offline",
-              let encoded = url.queryItems?.first(where: { $0.name == "data" })?.value,
-              let data = Data(base64Encoded: encoded) else { throw Failure.invalidTransfer }
+        guard message.utf8.count <= 65_536 else { throw Failure.invalidTransfer }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URLComponents(string: trimmed),
+              url.scheme?.lowercased() == "otpauth-migration",
+              url.host?.lowercased() == "offline" else { throw Failure.wrongQRType }
+        guard let encoded = url.queryItems?.first(where: { $0.name == "data" })?.value,
+              let data = decodeTransferData(encoded) else { throw Failure.invalidTransfer }
 
         var reader = Reader(data: data)
         var entries: [AuthenticatorImportEntry] = []
@@ -70,9 +75,24 @@ enum AuthenticatorQR {
             default: break
             }
         }
-        guard version == 1, (1...100).contains(count), index < count,
+        guard version <= 2 else { throw Failure.unsupportedVersion }
+        // Protobuf exporters may leave a single-code batch at the default size.
+        count = max(count, 1)
+        guard count <= 100, index < count,
               !entries.isEmpty || unsupportedCount > 0 else { throw Failure.invalidTransfer }
-        return Part(batchID: batchID, count: Int(count), index: Int(index), entries: entries, unsupportedCount: unsupportedCount)
+        return Part(version: version, batchID: batchID, count: Int(count), index: Int(index),
+                    entries: entries, unsupportedCount: unsupportedCount)
+    }
+
+    private static func decodeTransferData(_ encoded: String) -> Data? {
+        var base64 = encoded.replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = base64.utf8.count % 4
+        if remainder != 0 {
+            guard remainder != 1, !base64.contains("=") else { return nil }
+            base64 += String(repeating: "=", count: 4 - remainder)
+        }
+        return Data(base64Encoded: base64)
     }
 
     private static func parseAccount(_ data: Data) throws -> AuthenticatorImportEntry? {

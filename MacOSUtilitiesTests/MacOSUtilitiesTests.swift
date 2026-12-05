@@ -217,6 +217,27 @@ struct MacOSUtilitiesTests {
         }
     }
 
+    @Test func authenticatorAcceptsNewerGoogleTransferEncoding() throws {
+        let secret = Data([0xFB, 0xFF, 0x10, 0x21, 0x63, 0xFC])
+        let account = Data([10, UInt8(secret.count)]) + secret + Data([18, 1, 65, 32, 1, 40, 1, 48, 2])
+        let body = Data([10, UInt8(account.count)]) + account
+        let payload = body + Data([16, 2, 24, 0])
+        let encoded = payload.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        #expect(encoded.contains("-") || encoded.contains("_"))
+        #expect(encoded.utf8.count % 4 != 0)
+
+        let newer = try AuthenticatorQR.parse("otpauth-migration://offline?data=\(encoded)")
+        #expect(newer.count == 1)
+        #expect(newer.index == 0)
+        #expect(newer.entries.first?.secret == secret)
+
+        let defaultVersion = try AuthenticatorQR.parse("otpauth-migration://offline?data=\(body.base64EncodedString())")
+        #expect(defaultVersion.entries.first?.name == "A")
+    }
+
     @MainActor
     @Test func authPickerAccountsCarryOnlyMetadataAndSkipEmptyTabs() {
         let state = ClipboardPastePickerState()
