@@ -254,6 +254,28 @@ struct MacOSUtilitiesTests {
     }
 
     @MainActor
+    @Test func authPickerReopensOnAuthCodesWithCurrentAccounts() {
+        let state = ClipboardPastePickerState()
+        let recent = [makeEntry(text: "Recent value")]
+        let original = AuthenticatorAccount(id: UUID(), name: "Original")
+        let imported = AuthenticatorAccount(id: UUID(), name: "Imported")
+
+        state.show(recent: recent, saved: [], accounts: [original])
+        state.moveTab(by: -1)
+        state.hide()
+        state.show(recent: recent, saved: [], accounts: [original, imported])
+
+        #expect(state.selectedTab == .authCodes)
+        #expect(state.visibleCandidates.map(\.title) == ["Original", "Imported"])
+        state.moveSelection(by: 1)
+        #expect(state.selectedCandidate?.authAccountID == imported.id)
+
+        state.hide()
+        state.show(recent: recent, saved: [], accounts: [])
+        #expect(state.selectedTab == .recent)
+    }
+
+    @MainActor
     @Test func authPasteboardCodesStayOutOfHistoryAndPreserveNewCopies() {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
