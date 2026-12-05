@@ -3,6 +3,7 @@ import SwiftUI
 enum ClipboardPanelTab: String, CaseIterable, Identifiable {
     case history
     case longTerm
+    case authCodes
 
     var id: String { rawValue }
 
@@ -12,6 +13,8 @@ enum ClipboardPanelTab: String, CaseIterable, Identifiable {
             return "Recent"
         case .longTerm:
             return "Saved"
+        case .authCodes:
+            return "Auth Codes"
         }
     }
 
@@ -21,6 +24,8 @@ enum ClipboardPanelTab: String, CaseIterable, Identifiable {
             return "Recent clipboard items"
         case .longTerm:
             return "Saved clipboard items"
+        case .authCodes:
+            return "Manage authenticator accounts"
         }
     }
 
@@ -30,6 +35,8 @@ enum ClipboardPanelTab: String, CaseIterable, Identifiable {
             return .accentColor
         case .longTerm:
             return .orange
+        case .authCodes:
+            return .teal
         }
     }
 }
@@ -43,6 +50,7 @@ enum ClipboardPanelLayout {
 @MainActor
 final class ClipboardPanelState: ObservableObject {
     @Published var selectedTab: ClipboardPanelTab = .history
+    @Published var isShowingPanel = false
     @Published var isShowingSettings = false
 }
 
@@ -105,6 +113,14 @@ struct ClipboardHistoryPanelView: View {
                             store: longTermStore,
                             restore: restoreLongTerm
                         )
+                    case .authCodes:
+                        if panelState.isShowingPanel {
+                            ScrollView {
+                                AuthenticatorSettingsView()
+                                    .padding(12)
+                            }
+                            .glassSurface(material: .ultraThinMaterial)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -324,9 +340,11 @@ struct ClipboardHistoryPanelView: View {
 
     private var footer: some View {
         HStack {
-            Label("Return restores", systemImage: "return")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if panelState.selectedTab != .authCodes {
+                Label("Return restores", systemImage: "return")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             Text("Esc closes")
                 .font(.caption)
@@ -334,12 +352,14 @@ struct ClipboardHistoryPanelView: View {
 
             Spacer()
 
-            Text(footerCountText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(.thinMaterial, in: Capsule())
+            if let footerCountText {
+                Text(footerCountText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.thinMaterial, in: Capsule())
+            }
 
             Button {
                 NSApplication.shared.terminate(nil)
@@ -360,15 +380,19 @@ struct ClipboardHistoryPanelView: View {
             return "\(store.entries.count) recent items"
         case .longTerm:
             return "\(longTermStore.entries.count) saved items"
+        case .authCodes:
+            return "Authenticator accounts"
         }
     }
 
-    private var footerCountText: String {
+    private var footerCountText: String? {
         switch panelState.selectedTab {
         case .history:
             return "\(store.entries.count)/\(maxHistoryLength)"
         case .longTerm:
             return "\(longTermStore.entries.count) saved"
+        case .authCodes:
+            return nil
         }
     }
 
@@ -410,6 +434,8 @@ struct ClipboardHistoryPanelView: View {
             store.selectFirst()
         case .longTerm:
             longTermStore.selectFirst()
+        case .authCodes:
+            break
         }
     }
 }

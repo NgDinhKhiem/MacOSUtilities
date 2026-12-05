@@ -5,9 +5,10 @@ import UniformTypeIdentifiers
 
 struct AuthenticatorSettingsView: View {
     @ObservedObject var store: AuthenticatorStore = .shared
-    @State private var isExpanded = false
+    @State private var isVisible = false
     @State private var accountName = ""
     @State private var setupKey = ""
+    @State private var showsManualEntry = false
     @State private var accountToRemove: AuthenticatorAccount?
     @State private var scanCamera = false
     @State private var chooseImage = false
@@ -18,59 +19,30 @@ struct AuthenticatorSettingsView: View {
     @State private var importMessage: String?
 
     var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Add a setup key for six-digit codes. Find your accounts in the Auth Codes tab of the paste picker.")
+        VStack(alignment: .leading, spacing: 14) {
+            accountsSection
+            Divider()
+            qrImport
+            manualEntry
+
+            if let error = store.errorMessage {
+                Text(error)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
-
-                ForEach(store.accounts) { account in
-                    HStack {
-                        Text(account.name)
-                        Spacer()
-                        Button(role: .destructive) {
-                            accountToRemove = account
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .accessibilityLabel("Remove \(account.name)")
-                    }
-                }
-
-                TextField("Account name", text: $accountName)
-                SecureField("Base32 setup key", text: $setupKey)
-
-                Button("Add Account") {
-                    if store.add(name: accountName, secret: setupKey) {
-                        clearDraft()
-                    }
-                }
-                .disabled(accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || setupKey.isEmpty)
-
-                qrImport
-
-                if let error = store.errorMessage {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.top, 6)
-        } label: {
-            Label("Authenticator Codes", systemImage: "key.fill")
-        }
-        .onChange(of: isExpanded) { _, expanded in
-            if expanded {
-                store.refresh()
-            } else {
-                clearDraft()
             }
         }
-        .onDisappear(perform: clearDraft)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear {
+            isVisible = true
+            store.refresh()
+        }
+        .onDisappear {
+            isVisible = false
+            clearDraft()
+        }
         .fileImporter(isPresented: $chooseImage, allowedContentTypes: [.image]) { result in
-            guard isExpanded else { return }
+            guard isVisible else { return }
             switch result {
             case .success(let url):
                 readImage {
@@ -96,14 +68,99 @@ struct AuthenticatorSettingsView: View {
         }
     }
 
+    private var accountsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Your accounts")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Label("Hold \u{2318}\u{21E7}V to paste", systemImage: "keyboard")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Hold Command Shift V to paste")
+            }
+
+            if store.accounts.isEmpty {
+                Label("Add an account to paste its verification code.", systemImage: "key")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 4) {
+                    ForEach(store.accounts) { account in
+                        HStack(spacing: 10) {
+                            Image(systemName: "key.fill")
+                                .foregroundStyle(.teal)
+                                .frame(width: 28, height: 28)
+                                .background(.teal.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
+                                .accessibilityHidden(true)
+                            Text(account.name)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button(role: .destructive) {
+                                accountToRemove = account
+                            } label: {
+                                Image(systemName: "trash")
+                                    .frame(width: 26, height: 26)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Remove \(account.name)")
+                            .accessibilityLabel("Remove \(account.name)")
+                        }
+                        .padding(6)
+                        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+        }
+    }
+
+    private var manualEntry: some View {
+        DisclosureGroup(isExpanded: $showsManualEntry) {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Account name", text: $accountName)
+                    .glassInputField(tint: .teal)
+                SecureField("Base32 setup key", text: $setupKey)
+                    .glassInputField(tint: .teal)
+                Button("Add account") {
+                    if store.add(name: accountName, secret: setupKey) {
+                        showsManualEntry = false
+                    }
+                }
+                .buttonStyle(GlassPillButtonStyle(tint: .teal, isProminent: true))
+                .disabled(accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || setupKey.isEmpty)
+            }
+            .padding(.top, 8)
+        } label: {
+            Label("Enter setup key manually", systemImage: "keyboard")
+                .font(.callout)
+        }
+        .onChange(of: showsManualEntry) { _, isExpanded in
+            if !isExpanded {
+                accountName = ""
+                setupKey = ""
+            }
+        }
+    }
+
     private var qrImport: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Menu("Import QR Code") {
-                Button("Scan with Camera", action: openCamera)
-                Button("Paste Image", action: pasteImage)
-                Button("Choose Image File...") { chooseImage = true }
+            if !scanCamera && pendingEntries.isEmpty {
+                Text("Import from Google Authenticator")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 8) {
+                    importAction("Scan QR", symbol: "camera", help: "Scan a transfer QR with the camera", action: openCamera)
+                    importAction("Paste image", symbol: "doc.on.clipboard", help: "Read a QR image from the clipboard", action: pasteImage)
+                    importAction("Choose file", symbol: "photo", help: "Open an image containing a transfer QR") {
+                        chooseImage = true
+                    }
+                }
+                .disabled(isReadingImage)
             }
-            .disabled(isReadingImage || scanCamera || !pendingEntries.isEmpty)
 
             if scanCamera {
                 AuthenticatorCameraView { result in
@@ -114,8 +171,9 @@ struct AuthenticatorSettingsView: View {
                     }
                 }
                 .frame(height: 148)
-                .clipped()
-                Button("Stop Camera") { scanCamera = false }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                Button("Stop camera") { scanCamera = false }
+                    .buttonStyle(.bordered)
             }
 
             if isReadingImage {
@@ -129,16 +187,39 @@ struct AuthenticatorSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            ForEach(pendingEntries.indices, id: \.self) { index in
-                Label(pendingEntries[index].name, systemImage: "key")
-            }
             if !pendingEntries.isEmpty {
-                Button("Import \(pendingEntries.count) Accounts", action: saveImportedAccounts)
-            }
-            if !transferParts.isEmpty {
-                Button("Cancel Import", action: resetImport)
+                ForEach(pendingEntries.indices, id: \.self) { index in
+                    Label(pendingEntries[index].name, systemImage: "key")
+                        .font(.callout)
+                }
+                HStack(spacing: 8) {
+                    Button(pendingEntries.count == 1 ? "Import account" : "Import \(pendingEntries.count) accounts",
+                           action: saveImportedAccounts)
+                        .buttonStyle(GlassPillButtonStyle(tint: .teal, isProminent: true))
+                    Button("Cancel", action: resetImport)
+                        .buttonStyle(.bordered)
+                }
+            } else if !transferParts.isEmpty {
+                Button("Cancel import", action: resetImport)
+                    .buttonStyle(.bordered)
             }
         }
+    }
+
+    private func importAction(_ title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.teal)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .help(help)
     }
 
     private func openCamera() {
@@ -149,7 +230,7 @@ struct AuthenticatorSettingsView: View {
         case .notDetermined:
             Task { @MainActor in
                 let allowed = await AVCaptureDevice.requestAccess(for: .video)
-                guard isExpanded else { return }
+                guard isVisible else { return }
                 scanCamera = allowed
                 if !allowed { importMessage = cameraPermissionMessage }
             }

@@ -106,6 +106,7 @@ final class ClipboardPanelController: NSObject {
 
     func hidePanel() {
         removeEventMonitors()
+        panelState.isShowingPanel = false
         panelState.isShowingSettings = false
         hideSettingsPanel(animated: false)
 
@@ -272,7 +273,7 @@ final class ClipboardPanelController: NSObject {
         }
 
         return window === panel || window === settingsPanel
-            || (settingsPanel?.isVisible == true && window is NSOpenPanel)
+            || (panel?.isVisible == true && panelState.selectedTab == .authCodes && window is NSOpenPanel)
             || window.sheetParent.map { isOwnWindow($0) } == true
     }
 
@@ -296,6 +297,8 @@ final class ClipboardPanelController: NSObject {
             store.selectFirst()
         case .longTerm:
             longTermStore.selectFirst()
+        case .authCodes:
+            break
         }
 
         let rootView = ClipboardHistoryPanelView(
@@ -337,6 +340,7 @@ final class ClipboardPanelController: NSObject {
         let startFrame = offscreenFrame(for: finalFrame, on: screen)
 
         panel.setFrame(startFrame, display: false)
+        panelState.isShowingPanel = true
         activate(panel)
 
         NSAnimationContext.runAnimationGroup { context in
@@ -481,7 +485,8 @@ final class ClipboardPanelController: NSObject {
             return false
         }
 
-        if settingsPanel?.attachedSheet != nil || (NSApp.modalWindow is NSOpenPanel && settingsPanel?.isVisible == true) {
+        if panel.attachedSheet != nil || settingsPanel?.attachedSheet != nil
+            || (NSApp.modalWindow is NSOpenPanel && panelState.selectedTab == .authCodes) {
             return false
         }
         return !containsInOwnWindows(NSEvent.mouseLocation)
@@ -510,7 +515,7 @@ final class ClipboardPanelController: NSObject {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
-        guard let store else {
+        guard let store, event.window === panel || event.window === settingsPanel else {
             return false
         }
 
@@ -532,6 +537,8 @@ final class ClipboardPanelController: NSObject {
                 store.selectNext()
             case .longTerm:
                 longTermStore?.selectNext()
+            case .authCodes:
+                return false
             }
             return true
         case 126:
@@ -540,6 +547,8 @@ final class ClipboardPanelController: NSObject {
                 store.selectPrevious()
             case .longTerm:
                 longTermStore?.selectPrevious()
+            case .authCodes:
+                return false
             }
             return true
         case 36, 76:
@@ -552,6 +561,8 @@ final class ClipboardPanelController: NSObject {
                 if let selectedEntry = longTermStore?.selectedEntry {
                     restoreLongTerm?(selectedEntry)
                 }
+            case .authCodes:
+                return false
             }
             return true
         case 18:
@@ -561,6 +572,9 @@ final class ClipboardPanelController: NSObject {
         case 19:
             panelState.selectedTab = .longTerm
             longTermStore?.selectFirst()
+            return true
+        case 20:
+            panelState.selectedTab = .authCodes
             return true
         default:
             return false
