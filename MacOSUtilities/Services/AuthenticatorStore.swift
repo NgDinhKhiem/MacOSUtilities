@@ -8,6 +8,16 @@ struct AuthenticatorAccount: Identifiable {
 }
 
 enum TOTP {
+    static let period: TimeInterval = 30
+
+    static func timeStep(at date: Date) -> UInt64? {
+        UInt64(exactly: floor(date.timeIntervalSince1970 / period))
+    }
+
+    static func timeRemaining(at date: Date) -> TimeInterval {
+        period - date.timeIntervalSince1970.truncatingRemainder(dividingBy: period)
+    }
+
     static func decodeSecret(_ secret: String) -> Data? {
         let input = secret.utf8.filter { ![9, 10, 13, 32, 45].contains($0) }
         let encoded = input.prefix { $0 != 61 }
@@ -44,7 +54,7 @@ enum TOTP {
 
     static func code(secret: Data, at date: Date = Date()) -> String? {
         guard !secret.isEmpty,
-              let counter = UInt64(exactly: floor(date.timeIntervalSince1970 / 30)) else {
+              let counter = timeStep(at: date) else {
             return nil
         }
 
@@ -136,12 +146,12 @@ final class AuthenticatorStore: ObservableObject {
         refresh()
     }
 
-    func code(for id: UUID) -> String? {
+    func code(for id: UUID, at date: Date? = nil) -> String? {
         var query = accountQuery(id)
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let secret = result as? Data else { return nil }
-        return TOTP.code(secret: secret)
+        return TOTP.code(secret: secret, at: date ?? Date())
     }
 }

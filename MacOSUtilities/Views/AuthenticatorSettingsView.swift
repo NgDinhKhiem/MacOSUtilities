@@ -17,6 +17,13 @@ struct AuthenticatorSettingsView: View {
     @State private var transferParts: [Int: AuthenticatorQR.Part] = [:]
     @State private var pendingEntries: [AuthenticatorImportEntry] = []
     @State private var importMessage: String?
+    @State private var loadedCodeRequest: CodeRequest?
+    @State private var visibleCodes: [UUID: String] = [:]
+
+    private struct CodeRequest: Equatable {
+        let step: UInt64?
+        let accountIDs: [UUID]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -40,6 +47,8 @@ struct AuthenticatorSettingsView: View {
         .onDisappear {
             isVisible = false
             clearDraft()
+            loadedCodeRequest = nil
+            visibleCodes = [:]
         }
         .fileImporter(isPresented: $chooseImage, allowedContentTypes: [.image]) { result in
             guard isVisible else { return }
@@ -87,35 +96,70 @@ struct AuthenticatorSettingsView: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
             } else {
-                VStack(spacing: 4) {
-                    ForEach(store.accounts) { account in
-                        HStack(spacing: 10) {
-                            Image(systemName: "key.fill")
-                                .foregroundStyle(.teal)
-                                .frame(width: 28, height: 28)
-                                .background(.teal.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
-                                .accessibilityHidden(true)
-                            Text(account.name)
-                                .font(.callout.weight(.medium))
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button(role: .destructive) {
-                                accountToRemove = account
-                            } label: {
-                                Image(systemName: "trash")
-                                    .frame(width: 26, height: 26)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Remove \(account.name)")
-                            .accessibilityLabel("Remove \(account.name)")
+                TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                    let date = timeline.date
+                    let request = CodeRequest(step: TOTP.timeStep(at: date), accountIDs: store.accounts.map(\.id))
+                    VStack(spacing: 4) {
+                        ForEach(store.accounts) { account in
+                            let code = loadedCodeRequest == request ? visibleCodes[account.id] : nil
+                            accountRow(account, code: code, date: date)
                         }
-                        .padding(6)
-                        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .task(id: request) {
+                        guard !Task.isCancelled, loadedCodeRequest != request else { return }
+                        visibleCodes = Dictionary(uniqueKeysWithValues: request.accountIDs.compactMap { id in
+                            store.code(for: id, at: date).map { (id, $0) }
+                        })
+                        loadedCodeRequest = request
                     }
                 }
             }
         }
+    }
+
+    private func accountRow(_ account: AuthenticatorAccount, code: String?, date: Date) -> some View {
+        let seconds = Int(ceil(TOTP.timeRemaining(at: date)))
+
+        return HStack(spacing: 10) {
+            Image(systemName: "key.fill")
+                .foregroundStyle(.teal)
+                .frame(width: 28, height: 28)
+                .background(.teal.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(account.name)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2)
+                if let code {
+                    HStack(spacing: 8) {
+                        Text(code)
+                            .font(.system(.title3, design: .monospaced).weight(.semibold))
+                            .accessibilityLabel("Verification code \(code.map(String.init).joined(separator: " "))")
+                        Text("\(seconds)s")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(seconds <= 5 ? Color.orange : Color.secondary)
+                            .accessibilityLabel("Expires in \(seconds) seconds")
+                    }
+                } else {
+                    Text("Code unavailable")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(role: .destructive) {
+                accountToRemove = account
+            } label: {
+                Image(systemName: "trash")
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help("Remove \(account.name)")
+            .accessibilityLabel("Remove \(account.name)")
+        }
+        .padding(6)
+        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var manualEntry: some View {

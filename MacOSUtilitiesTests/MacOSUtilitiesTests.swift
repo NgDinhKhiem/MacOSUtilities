@@ -179,6 +179,18 @@ struct MacOSUtilitiesTests {
         #expect(TOTP.decodeSecret("M=Y=====") == nil)
     }
 
+    @Test func authenticatorCountdownResetsWhenCodeChanges() {
+        let before = Date(timeIntervalSince1970: 59.5)
+        let after = Date(timeIntervalSince1970: 60)
+        let secret = Data("12345678901234567890".utf8)
+
+        #expect(TOTP.timeRemaining(at: before) == 0.5)
+        #expect(TOTP.timeRemaining(at: after) == 30)
+        #expect(TOTP.timeStep(at: before) == 1)
+        #expect(TOTP.timeStep(at: after) == 2)
+        #expect(TOTP.code(secret: secret, at: before) != TOTP.code(secret: secret, at: after))
+    }
+
     @Test func authenticatorReadsGoogleTransferQRImage() throws {
         let secret = Data("12345678901234567890".utf8)
         let account = Data([10, UInt8(secret.count)]) + secret
