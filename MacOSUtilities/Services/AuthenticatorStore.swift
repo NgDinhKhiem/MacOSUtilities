@@ -7,6 +7,11 @@ struct AuthenticatorAccount: Identifiable {
     let name: String
 }
 
+struct AuthenticatorCode {
+    let value: String
+    let expiresAt: Date
+}
+
 enum TOTP {
     static let period: TimeInterval = 30
 
@@ -146,12 +151,14 @@ final class AuthenticatorStore: ObservableObject {
         refresh()
     }
 
-    func code(for id: UUID, at date: Date? = nil) -> String? {
+    func code(for id: UUID, at date: Date? = nil) -> AuthenticatorCode? {
         var query = accountQuery(id)
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let secret = result as? Data else { return nil }
-        return TOTP.code(secret: secret, at: date ?? Date())
+        let generatedAt = date ?? Date()
+        guard let value = TOTP.code(secret: secret, at: generatedAt) else { return nil }
+        return AuthenticatorCode(value: value, expiresAt: generatedAt.addingTimeInterval(TOTP.timeRemaining(at: generatedAt)))
     }
 }

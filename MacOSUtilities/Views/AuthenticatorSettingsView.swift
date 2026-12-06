@@ -17,14 +17,17 @@ struct AuthenticatorSettingsView: View {
     @State private var transferParts: [Int: AuthenticatorQR.Part] = [:]
     @State private var pendingEntries: [AuthenticatorImportEntry] = []
     @State private var importMessage: String?
-    @State private var loadedCodeRequest: CodeRequest?
-    @State private var visibleCodes: [UUID: String] = [:]
-    @State private var copiedAccountID: UUID?
-    @State private var copiedAt = Date.distantPast
+    @State private var loadedCodes: LoadedCodes?
+    @State private var copyFeedback: (accountID: UUID, date: Date)?
 
     private struct CodeRequest: Equatable {
         let step: UInt64?
         let accountIDs: [UUID]
+    }
+
+    private struct LoadedCodes {
+        let request: CodeRequest
+        let values: [UUID: AuthenticatorCode]
     }
 
     var body: some View {
@@ -49,9 +52,8 @@ struct AuthenticatorSettingsView: View {
         .onDisappear {
             isVisible = false
             clearDraft()
-            loadedCodeRequest = nil
-            visibleCodes = [:]
-            copiedAccountID = nil
+            loadedCodes = nil
+            copyFeedback = nil
         }
         .fileImporter(isPresented: $chooseImage, allowedContentTypes: [.image]) { result in
             guard isVisible else { return }
@@ -104,25 +106,24 @@ struct AuthenticatorSettingsView: View {
                     let request = CodeRequest(step: TOTP.timeStep(at: date), accountIDs: store.accounts.map(\.id))
                     VStack(spacing: 4) {
                         ForEach(store.accounts) { account in
-                            let code = loadedCodeRequest == request ? visibleCodes[account.id] : nil
+                            let code = loadedCodes?.request == request ? loadedCodes?.values[account.id] : nil
                             accountRow(account, code: code, date: date)
                         }
                     }
                     .task(id: request) {
-                        guard !Task.isCancelled, loadedCodeRequest != request else { return }
-                        visibleCodes = Dictionary(uniqueKeysWithValues: request.accountIDs.compactMap { id in
+                        guard !Task.isCancelled, loadedCodes?.request != request else { return }
+                        let values = Dictionary(uniqueKeysWithValues: request.accountIDs.compactMap { id in
                             store.code(for: id, at: date).map { (id, $0) }
                         })
-                        loadedCodeRequest = request
+                        loadedCodes = LoadedCodes(request: request, values: values)
                     }
                 }
             }
         }
     }
 
-    private func accountRow(_ account: AuthenticatorAccount, code: String?, date: Date) -> some View {
-        let seconds = Int(ceil(TOTP.timeRemaining(at: date)))
-        let wasCopied = copiedAccountID == account.id && date.timeIntervalSince(copiedAt) < 2
+    private func accountRow(_ account: AuthenticatorAccount, code: AuthenticatorCode?, date: Date) -> some View {
+        let wasCopied = copyFeedback.map { $0.accountID == account.id && date < $0.date.addingTimeInterval(2) } ?? false
 
         return HStack(spacing: 10) {
             Image(systemName: "key.fill")
@@ -135,10 +136,11 @@ struct AuthenticatorSettingsView: View {
                     .font(.callout.weight(.medium))
                     .lineLimit(2)
                 if let code {
+                    let seconds = Int(ceil(code.expiresAt.timeIntervalSince(date)))
                     HStack(spacing: 8) {
-                        Text(code)
+                        Text(code.value)
                             .font(.system(.title3, design: .monospaced).weight(.semibold))
-                            .accessibilityLabel("Verification code \(code.map(String.init).joined(separator: " "))")
+                            .accessibilityLabel("Verification code \(code.value.map(String.init).joined(separator: " "))")
                         Text("\(seconds)s")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(seconds <= 5 ? Color.orange : Color.secondary)
@@ -175,24 +177,20 @@ struct AuthenticatorSettingsView: View {
     }
 
     private func copyCode(for account: AuthenticatorAccount) {
-        let date = Date()
-        guard let code = store.code(for: account.id, at: date),
-              TOTP.timeStep(at: Date()) == TOTP.timeStep(at: date) else {
+        guard let code = store.code(for: account.id) else {
             NSSound.beep()
             return
         }
 
         let pasteboard = SystemPasteboard()
-        guard pasteboard.writeAuthCode(code) else {
+        guard pasteboard.writeAuthCode(code.value) else {
             NSSound.beep()
             return
         }
 
-        copiedAccountID = account.id
-        copiedAt = Date()
+        copyFeedback = (account.id, Date())
         let changeCount = pasteboard.changeCount
-        let remaining = TOTP.timeRemaining(at: date) - Date().timeIntervalSince(date)
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, remaining)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, code.expiresAt.timeIntervalSinceNow)) {
             pasteboard.restore([], ifUnchangedSince: changeCount)
         }
     }

@@ -155,7 +155,7 @@ final class HoldToPasteService: ObservableObject {
 
     private func pasteAuthCode(for id: UUID, into targetApplication: NSRunningApplication?) {
         guard let targetApplication, targetApplication.isActive,
-              let code = AuthenticatorStore.shared.code(for: id),
+              let code = AuthenticatorStore.shared.code(for: id)?.value,
               targetApplication.isActive else {
             NSSound.beep()
             return
