@@ -19,6 +19,8 @@ struct AuthenticatorSettingsView: View {
     @State private var importMessage: String?
     @State private var loadedCodeRequest: CodeRequest?
     @State private var visibleCodes: [UUID: String] = [:]
+    @State private var copiedAccountID: UUID?
+    @State private var copiedAt = Date.distantPast
 
     private struct CodeRequest: Equatable {
         let step: UInt64?
@@ -49,6 +51,7 @@ struct AuthenticatorSettingsView: View {
             clearDraft()
             loadedCodeRequest = nil
             visibleCodes = [:]
+            copiedAccountID = nil
         }
         .fileImporter(isPresented: $chooseImage, allowedContentTypes: [.image]) { result in
             guard isVisible else { return }
@@ -119,6 +122,7 @@ struct AuthenticatorSettingsView: View {
 
     private func accountRow(_ account: AuthenticatorAccount, code: String?, date: Date) -> some View {
         let seconds = Int(ceil(TOTP.timeRemaining(at: date)))
+        let wasCopied = copiedAccountID == account.id && date.timeIntervalSince(copiedAt) < 2
 
         return HStack(spacing: 10) {
             Image(systemName: "key.fill")
@@ -147,6 +151,14 @@ struct AuthenticatorSettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                copyCode(for: account)
+            } label: {
+                Label(wasCopied ? "Copied" : "Copy", systemImage: wasCopied ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(.bordered)
+            .help("Copy code for \(account.name)")
+            .accessibilityLabel(wasCopied ? "Copied code for \(account.name)" : "Copy code for \(account.name)")
             Button(role: .destructive) {
                 accountToRemove = account
             } label: {
@@ -160,6 +172,29 @@ struct AuthenticatorSettingsView: View {
         }
         .padding(6)
         .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func copyCode(for account: AuthenticatorAccount) {
+        let date = Date()
+        guard let code = store.code(for: account.id, at: date),
+              TOTP.timeStep(at: Date()) == TOTP.timeStep(at: date) else {
+            NSSound.beep()
+            return
+        }
+
+        let pasteboard = SystemPasteboard()
+        guard pasteboard.writeAuthCode(code) else {
+            NSSound.beep()
+            return
+        }
+
+        copiedAccountID = account.id
+        copiedAt = Date()
+        let changeCount = pasteboard.changeCount
+        let remaining = TOTP.timeRemaining(at: date) - Date().timeIntervalSince(date)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, remaining)) {
+            pasteboard.restore([], ifUnchangedSince: changeCount)
+        }
     }
 
     private var manualEntry: some View {
